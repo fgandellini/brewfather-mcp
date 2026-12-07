@@ -4,22 +4,58 @@ Creates ONE scratch recipe and ONE scratch hop (names start with ZZ-MCP-SCRATCH)
 touches nothing else. The server has no delete tools, so remove both items in the
 Brewfather app afterwards.
 
-Usage: uv run python scripts/live_check_writes.py --yes
+The checks call the MCP tool functions, so they cover the whole path: validation,
+the cross-consistency checks, the error format and the API. Calls that must be
+refused are refused before anything is written.
+
+Usage: PYTHONPATH=src uv run python scripts/live_check_writes.py --yes
 Needs BREWFATHER_API_USER_ID and BREWFATHER_API_KEY (from .env) with the recipes.write
-and inventory.write scopes.
+and inventory.write scopes. About 30 API calls.
 """
 
 import argparse
 import asyncio
 import json
+import re
 import sys
 from datetime import datetime
 
 from dotenv import load_dotenv
+from mcp.server.fastmcp.exceptions import ToolError
 
-from brewfather_mcp.api import BrewfatherClient, created_id
-from brewfather_mcp.types import InventoryCategory
-from brewfather_mcp.validation import validate_inventory_fields, validate_recipe_payload
+from brewfather_mcp import server
+from brewfather_mcp.readings import parse_day
+
+failures: list[str] = []
+
+
+def check(label: str, ok: bool, detail: object = "") -> None:
+    print(f"  [{'ok' if ok else 'FAIL'}] {label}" + (f": {detail}" if detail else ""))
+    if not ok:
+        failures.append(label)
+
+
+async def refused(label: str, call, code: str) -> None:
+    """The tool call must fail with the given error code."""
+    try:
+        result = await call
+    except ToolError as error:
+        codes = re.findall(r"^ERROR ([A-Z_]+)$", str(error), re.M)
+        check(label, code in codes, codes)
+        return
+    check(label, False, f"was not refused: {result}")
+
+
+def new_id(result: str) -> str:
+    match = re.search(r"with ID (\S+)\.$", result)
+    if not match:
+        raise SystemExit(f"no ID in the tool result: {result!r}")
+    return match.group(1)
+
+
+async def raw(path: str) -> dict:
+    client = server.brewfather_client
+    return json.loads(await client._make_request(client._build_url(path)))
 
 
 async def main() -> int:
@@ -32,52 +68,101 @@ async def main() -> int:
         return 2
 
     load_dotenv()
-    client = BrewfatherClient()
     name = f"ZZ-MCP-SCRATCH {datetime.now():%Y-%m-%d %H:%M:%S}"
 
-    print("== Recipe ==")
-    recipe = validate_recipe_payload(
-        {"name": name, "type": "All Grain", "batchSize": 20.0}, creating=True
+    print("== Inventory (hop) ==")
+    hop_id = new_id(
+        await server.create_inventory_item(
+            kind="hops",
+            name=name,
+            fields={
+                "alpha": 5.0,
+                "type": "Pellet",
+                "userNotes": "scratch item",
+                "bestBeforeDate": "2027-03-31",
+            },
+            amount=10,
+        )
     )
-    response = await client.create_recipe(recipe)
-    recipe_id = created_id(response)
-    if not recipe_id:
-        print(f"create_recipe succeeded but no ID found in the response: {response!r}")
-        return 1
-    print(f"created recipe {recipe_id}")
+    print(f"  created hop {hop_id} with stock 10")
+    item = await raw(f"inventory/hops/{hop_id}")
+    check("userNotes stored", item.get("userNotes") == "scratch item", item.get("userNotes"))
+    check(
+        "bestBeforeDate stored as local midnight",
+        item.get("bestBeforeDate") == parse_day("2027-03-31"),
+        item.get("bestBeforeDate"),
+    )
+    await refused(
+        "duplicate name refused (C1)",
+        server.create_inventory_item(kind="hops", name=name.lower()),
+        "DUPLICATE_ITEM",
+    )
+    await server.set_inventory(kind="hops", item_id=hop_id, adjust=-4)
+    stock = (await server.brewfather_client.get_hop_detail(hop_id)).inventory
+    check("stock after adjust -4 is 6", stock == 6, stock)
+    await refused(
+        "adjust below zero refused (C4)",
+        server.set_inventory(kind="hops", item_id=hop_id, adjust=-100),
+        "OUT_OF_RANGE",
+    )
+    await server.update_inventory_item(
+        kind="hops", item_id=hop_id, fields={"userNotes": "updated", "manufacturingDate": None}
+    )
+    check(
+        "update_inventory_item stored userNotes",
+        (await raw(f"inventory/hops/{hop_id}")).get("userNotes") == "updated",
+    )
 
-    update = validate_recipe_payload(
-        {"notes": "scratch recipe created by live_check_writes.py", "batchSize": 23.0},
-        creating=False,
+    print("== Recipe ==")
+    recipe_id = new_id(
+        await server.create_recipe(name=name, fields={"type": "All Grain", "batchSize": 20.0})
     )
-    await client.update_recipe(recipe_id, update)
-    detail = await client.get_recipe_detail(recipe_id)
-    print(f"notes after update: {getattr(detail, 'notes', None)!r}")
-    raw = json.loads(
-        await client._make_request(client._build_url("recipes", id=recipe_id))
+    print(f"  created recipe {recipe_id}")
+    await server.update_recipe(
+        recipe_id=recipe_id,
+        fields={"notes": "scratch recipe created by live_check_writes.py", "batchSize": 23.0},
+    )
+    detail = await raw(f"recipes/{recipe_id}")
+    check("notes and batchSize updated", detail.get("batchSize") == 23.0, detail.get("notes"))
+
+    hop = {"_id": hop_id, "name": name, "amount": 20, "use": "Boil", "time": 60, "alpha": 5.0}
+    await refused(
+        "ingredient not in inventory refused",
+        server.update_recipe(
+            recipe_id=recipe_id,
+            fields={"hops": [hop, {"_id": "not-a-real-id", "name": "Nelson", "amount": 5}]},
+        ),
+        "INVENTORY_ITEM_NOT_FOUND",
+    )
+    await refused(
+        "ingredient name that differs from inventory refused (C2)",
+        server.update_recipe(recipe_id=recipe_id, fields={"hops": [{**hop, "name": "Citra"}]}),
+        "INVENTORY_ITEM_MISMATCH",
+    )
+    await refused(
+        "ingredient value refused (C3)",
+        server.update_recipe(recipe_id=recipe_id, fields={"hops": [{**hop, "alpha": 150}]}),
+        "OUT_OF_RANGE",
+    )
+    check(
+        "refused updates wrote nothing",
+        "hops" not in (await raw(f"recipes/{recipe_id}")) or not (await raw(f"recipes/{recipe_id}"))["hops"],
+    )
+    await server.update_recipe(recipe_id=recipe_id, fields={"hops": [hop]})
+    hops = (await raw(f"recipes/{recipe_id}")).get("hops") or []
+    check(
+        "recipe hop linked to the inventory hop",
+        [h.get("_id") for h in hops] == [hop_id],
+        [h.get("_id") for h in hops],
     )
     for field in ("og", "ibu", "color"):
-        print(f"  calculated {field}: {raw.get(field)!r}")
+        print(f"  calculated {field}: {detail.get(field)!r}")
 
-    print("== Inventory (hop) ==")
-    hop = validate_inventory_fields(
-        InventoryCategory.HOPS, {"name": name, "alpha": 5.0, "type": "Pellet"}
-    )
-    response = await client.create_inventory_item(
-        InventoryCategory.HOPS, {**hop, "inventory": 10}
-    )
-    hop_id = created_id(response)
-    if not hop_id:
-        print(f"create_inventory_item succeeded but no ID found in the response: {response!r}")
-        return 1
-    print(f"created hop {hop_id} with stock 10")
-    await client.update_inventory(InventoryCategory.HOPS, hop_id, {"inventory_adjust": -4})
-    stock = (await client.get_hop_detail(hop_id)).inventory
-    print(f"stock after adjust -4: {stock} (expected 6)")
-
-    print("\nDone. Delete these two items in the Brewfather app:")
+    print("\nDelete these two items in the Brewfather app:")
     print(f"  recipe {recipe_id}  /  hop {hop_id}  (both named {name!r})")
-    return 0 if stock == 6 else 1
+    if failures:
+        print(f"\n{len(failures)} check(s) failed: {failures}")
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":

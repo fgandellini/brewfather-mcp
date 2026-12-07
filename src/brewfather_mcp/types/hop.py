@@ -38,8 +38,9 @@ class HopBase(BaseModel):
     Core hop fields present in all contexts.
     """
     name: str
-    type: HopForm | str  # Form type - use enum but allow string for compatibility
-    alpha: float  # Alpha acid percentage
+    # Optional: the API accepts items without them, and one such item must not break a list
+    type: HopForm | str | None = None  # Form type - use enum but allow string for compatibility
+    alpha: float | None = None  # Alpha acid percentage
 
     model_config = {
         "populate_by_name": True,

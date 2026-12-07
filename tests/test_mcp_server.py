@@ -1,15 +1,15 @@
 # type: ignore
 
+import re
+
 import pytest
+from mcp.server.fastmcp.exceptions import ToolError
 from unittest.mock import patch, MagicMock, AsyncMock
 
 from brewfather_mcp.server import (
     inventory_categories,
-    read_fermentables,
     read_fermentable_detail,
-    read_hops,
     read_hops_detail,
-    read_yeasts,
     read_yeasts_detail,
     inventory_summary,
     styles_based_inventory_prompt,
@@ -18,7 +18,6 @@ from brewfather_mcp.server import (
     update_batch,
     read_recipes_list,
     read_recipe_detail,
-    read_miscs_list,
     read_misc_detail,
     set_inventory,
     create_inventory_item,
@@ -43,6 +42,17 @@ from brewfather_mcp.types import (
     YeastList,
 )
 from datetime import datetime, timezone
+
+
+async def tool_error(call) -> str:
+    """Await a tool call that must fail; return the error text."""
+    with pytest.raises(ToolError) as caught:
+        await call
+    return str(caught.value)
+
+
+def error_codes(text: str) -> list[str]:
+    return re.findall(r"^ERROR ([A-Z_]+)$", text, re.M)
 
 
 @pytest.fixture
@@ -280,6 +290,8 @@ def mock_brewfather_client(mocker):
 
     # Mock inventory update methods
     client.update_inventory.return_value = None
+    client.get_inventory_list.return_value = MagicMock(root=[])
+    client.get_inventory_detail.return_value = hop
 
     return client
 
@@ -296,17 +308,8 @@ class TestBrewfatherMCP:
     @pytest.mark.asyncio
     async def test_inventory_categories(self):
         result = await inventory_categories()
-        assert "Fermentables" in result
-        assert "Hops" in result
-        assert "Yeasts" in result
-
-    @pytest.mark.asyncio
-    async def test_read_fermentables(self, mock_brewfather_client):
-        with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
-            result = await read_fermentables()
-            assert "Test Malt" in result
-            assert "Grain" in result
-            assert "5.0 kg" in result
+        for kind in ("fermentables", "hops", "miscs", "yeasts"):
+            assert f"\n{kind} | " in result
 
     @pytest.mark.asyncio
     async def test_read_fermentable_detail(self, mock_brewfather_client):
@@ -317,28 +320,12 @@ class TestBrewfatherMCP:
             assert "Test Country" in result
 
     @pytest.mark.asyncio
-    async def test_read_hops(self, mock_brewfather_client):
-        with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
-            result = await read_hops()
-            assert "Test Hop" in result
-            assert "5.5" in result
-            assert "100 grams" in result
-
-    @pytest.mark.asyncio
     async def test_read_hops_detail(self, mock_brewfather_client):
         with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
             result = await read_hops_detail("test-hop-id")
             assert "Test Hop" in result
             assert "Pellet" in result
             assert "US" in result
-
-    @pytest.mark.asyncio
-    async def test_read_yeasts(self, mock_brewfather_client):
-        with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
-            result = await read_yeasts()
-            assert "Test Yeast" in result
-            assert "75" in result
-            assert "Quantity: 2" in result
 
     @pytest.mark.asyncio
     async def test_read_yeasts_detail(self, mock_brewfather_client):
@@ -385,20 +372,6 @@ class TestBrewfatherMCP:
         assert messages[1].role == "user"
         assert "BJCP" in messages[1].content.text
 
-    @pytest.mark.asyncio
-    async def test_error_handling_read_fermentables(self, mock_brewfather_client):
-        mock_brewfather_client.get_fermentables_list.side_effect = Exception(
-            "API error"
-        )
-        with (
-            patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client),
-            patch("brewfather_mcp.server.logger") as mock_logger,
-        ):
-            with pytest.raises(Exception):
-                await read_fermentables()
-
-            mock_logger.exception.assert_called_once()
-
     # --- Batch Endpoint Tests ---
     @pytest.mark.asyncio
     async def test_read_batches_list_success(self, mock_brewfather_client):
@@ -410,30 +383,12 @@ class TestBrewfatherMCP:
             assert "Status: Fermenting" in result
 
     @pytest.mark.asyncio
-    async def test_read_batches_list_error(self, mock_brewfather_client):
-        mock_brewfather_client.get_batches_list.side_effect = Exception("API Error Batches")
-        with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client), \
-             patch("brewfather_mcp.server.logger") as mock_logger:
-            with pytest.raises(Exception, match="API Error Batches"):
-                await read_batches_list()
-            mock_logger.exception.assert_called_once_with("Error happened while fetching batches list")
-
-    @pytest.mark.asyncio
     async def test_read_batch_detail_success(self, mock_brewfather_client):
         with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
             result = await read_batch_detail("test-batch-id")
             mock_brewfather_client.get_batch_detail.assert_called_once_with("test-batch-id")
             assert "Name: Test Batch" in result
             assert "Recipe Name: Test Recipe" in result
-
-    @pytest.mark.asyncio
-    async def test_read_batch_detail_error(self, mock_brewfather_client):
-        mock_brewfather_client.get_batch_detail.side_effect = Exception("API Error Batch Detail")
-        with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client), \
-             patch("brewfather_mcp.server.logger") as mock_logger:
-            with pytest.raises(Exception, match="API Error Batch Detail"):
-                await read_batch_detail("test-batch-id")
-            mock_logger.exception.assert_called_once_with("Error happened while fetching batch detail for test-batch-id")
 
     @pytest.mark.asyncio
     async def test_update_batch_success(self, mock_brewfather_client):
@@ -446,9 +401,9 @@ class TestBrewfatherMCP:
     @pytest.mark.asyncio
     async def test_update_batch_no_params(self, mock_brewfather_client):
         with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
-            result = await update_batch(batch_id="test-batch-id")
+            result = await tool_error(update_batch(batch_id="test-batch-id"))
             mock_brewfather_client.update_batch_detail.assert_not_called()
-            assert result == "No update parameters provided."
+            assert error_codes(result) == ["MISSING_FIELD"]
 
     @pytest.mark.asyncio
     async def test_update_batch_clear_fields(self, mock_brewfather_client):
@@ -462,18 +417,17 @@ class TestBrewfatherMCP:
     @pytest.mark.asyncio
     async def test_update_batch_invalid_value(self, mock_brewfather_client):
         with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
-            result = await update_batch(batch_id="b", measuredOg=2.0)
+            result = await tool_error(update_batch(batch_id="b", measuredOg=2.0))
             mock_brewfather_client.update_batch_detail.assert_not_called()
-            assert result.startswith("Invalid request:")
+            assert error_codes(result) == ["OUT_OF_RANGE"] and "field: measuredOg" in result
 
     @pytest.mark.asyncio
-    async def test_update_batch_error(self, mock_brewfather_client):
-        mock_brewfather_client.update_batch_detail.side_effect = Exception("API Error Update Batch")
-        with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client), \
-             patch("brewfather_mcp.server.logger") as mock_logger:
-            with pytest.raises(Exception, match="API Error Update Batch"):
-                await update_batch(batch_id="test-batch-id", status="Completed")
-            mock_logger.exception.assert_called_once_with("Error happened while updating batch test-batch-id")
+    async def test_update_batch_fg_above_stored_og(self, mock_brewfather_client):
+        mock_brewfather_client.get_batch_detail.return_value.measured_og = 1.050
+        with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
+            result = await tool_error(update_batch(batch_id="b", measuredFg=1.060))
+            mock_brewfather_client.update_batch_detail.assert_not_called()
+            assert error_codes(result) == ["OUT_OF_RANGE"] and "1.05" in result
 
     # --- Recipe Endpoint Tests ---
     @pytest.mark.asyncio
@@ -485,15 +439,6 @@ class TestBrewfatherMCP:
             assert "Author: Test Author" in result
 
     @pytest.mark.asyncio
-    async def test_read_recipes_list_error(self, mock_brewfather_client):
-        mock_brewfather_client.get_recipes_list.side_effect = Exception("API Error Recipes")
-        with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client), \
-             patch("brewfather_mcp.server.logger") as mock_logger:
-            with pytest.raises(Exception, match="API Error Recipes"):
-                await read_recipes_list()
-            mock_logger.exception.assert_called_once_with("Error happened while fetching recipes list")
-
-    @pytest.mark.asyncio
     async def test_read_recipe_detail_success(self, mock_brewfather_client):
         with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
             result = await read_recipe_detail("test-recipe-id")
@@ -501,33 +446,7 @@ class TestBrewfatherMCP:
             assert "Recipe: Test Recipe" in result
             assert "Name: Test Style" in result
 
-    @pytest.mark.asyncio
-    async def test_read_recipe_detail_error(self, mock_brewfather_client):
-        mock_brewfather_client.get_recipe_detail.side_effect = Exception("API Error Recipe Detail")
-        with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client), \
-             patch("brewfather_mcp.server.logger") as mock_logger:
-            with pytest.raises(Exception, match="API Error Recipe Detail"):
-                await read_recipe_detail("test-recipe-id")
-            mock_logger.exception.assert_called_once_with("Error happened while fetching recipe detail for test-recipe-id")
-
     # --- Miscellaneous Inventory Endpoint Tests ---
-    @pytest.mark.asyncio
-    async def test_read_miscs_list_success(self, mock_brewfather_client):
-        with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
-            result = await read_miscs_list()
-            mock_brewfather_client.get_miscs_list.assert_called_once()
-            assert "Name: Test Misc Item" in result
-            assert "Type: Fining" in result
-
-    @pytest.mark.asyncio
-    async def test_read_miscs_list_error(self, mock_brewfather_client):
-        mock_brewfather_client.get_miscs_list.side_effect = Exception("API Error Miscs")
-        with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client), \
-             patch("brewfather_mcp.server.logger") as mock_logger:
-            with pytest.raises(Exception, match="API Error Miscs"):
-                await read_miscs_list()
-            mock_logger.exception.assert_called_once_with("Error happened while fetching miscellaneous inventory list")
-
     @pytest.mark.asyncio
     async def test_read_misc_detail_success(self, mock_brewfather_client):
         with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
@@ -535,15 +454,6 @@ class TestBrewfatherMCP:
             mock_brewfather_client.get_misc_detail.assert_called_once_with("test-misc-id")
             assert "Name: Test Misc Item" in result
             assert "Notes: Test notes for misc" in result
-
-    @pytest.mark.asyncio
-    async def test_read_misc_detail_error(self, mock_brewfather_client):
-        mock_brewfather_client.get_misc_detail.side_effect = Exception("API Error Misc Detail")
-        with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client), \
-             patch("brewfather_mcp.server.logger") as mock_logger:
-            with pytest.raises(Exception, match="API Error Misc Detail"):
-                await read_misc_detail("test-misc-id")
-            mock_logger.exception.assert_called_once_with("Error happened while fetching miscellaneous item detail for test-misc-id")
 
     # --- Inventory Update Tool Tests ---
     # --- set_inventory ---
@@ -567,19 +477,29 @@ class TestBrewfatherMCP:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "kwargs",
+        "kwargs, code",
         [
-            {"kind": "hops", "item_id": "h1", "amount": 1.0, "adjust": 1.0},
-            {"kind": "hops", "item_id": "h1"},
-            {"kind": "grains", "item_id": "h1", "amount": 1.0},
-            {"kind": "hops", "item_id": "h1", "adjust": float("nan")},
+            ({"kind": "hops", "item_id": "h1", "amount": 1.0, "adjust": 1.0}, "CONFLICT"),
+            ({"kind": "hops", "item_id": "h1"}, "MISSING_FIELD"),
+            ({"kind": "grains", "item_id": "h1", "amount": 1.0}, "INVALID_FIELD"),
+            ({"kind": "hops", "item_id": "h1", "adjust": float("nan")}, "INVALID_FIELD"),
+            ({"kind": "hops", "item_id": "h1", "amount": -1.0}, "OUT_OF_RANGE"),
+            ({"kind": "hops", "item_id": "h1", "adjust": -101.0}, "OUT_OF_RANGE"),
         ],
     )
-    async def test_set_inventory_invalid(self, mock_brewfather_client, kwargs):
+    async def test_set_inventory_invalid(self, mock_brewfather_client, kwargs, code):
         with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
-            result = await set_inventory(**kwargs)
+            result = await tool_error(set_inventory(**kwargs))
             mock_brewfather_client.update_inventory.assert_not_called()
-            assert result.startswith("Invalid request:")
+            assert error_codes(result) == [code]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("kwargs", [{"amount": -5.0}, {"adjust": -500.0}])
+    async def test_set_inventory_allow_negative(self, mock_brewfather_client, kwargs):
+        with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
+            await set_inventory(kind="hops", item_id="h1", allow_negative=True, **kwargs)
+            mock_brewfather_client.update_inventory.assert_called_once()
+            mock_brewfather_client.get_inventory_detail.assert_not_called()
 
     # --- create / update inventory items ---
 
@@ -598,21 +518,49 @@ class TestBrewfatherMCP:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "kwargs",
+        "kwargs, codes",
         [
-            {"kind": "hops", "name": "Citra", "fields": {"alphaa": 1}},
-            {"kind": "grains", "name": "Citra"},
-            {"kind": "hops", "name": ""},
-            {"kind": "hops", "name": "Citra", "fields": {"inventory": 5}},
-            {"kind": "hops", "name": "Citra", "fields": {"name": "Other"}},
-            {"kind": "hops", "name": "Citra", "amount": float("nan")},
+            ({"kind": "hops", "name": "Citra", "fields": {"alphaa": 1}}, ["UNKNOWN_FIELD"]),
+            ({"kind": "grains", "name": "Citra"}, ["INVALID_FIELD"]),
+            ({"kind": "hops", "name": ""}, ["INVALID_FIELD"]),
+            ({"kind": "hops", "name": "Citra", "fields": {"inventory": 5}}, ["CONFLICT"]),
+            ({"kind": "hops", "name": "Citra", "fields": {"name": "Other"}}, ["CONFLICT"]),
+            ({"kind": "hops", "name": "Citra", "amount": float("nan")}, ["INVALID_FIELD"]),
+            ({"kind": "hops", "name": "Citra", "amount": -1.0}, ["OUT_OF_RANGE"]),
+            (
+                {"kind": "hops", "name": "Citra", "fields": {"name": "X", "type": "Powder"}, "amount": -1.0},
+                ["CONFLICT", "INVALID_FIELD", "OUT_OF_RANGE"],
+            ),
         ],
     )
-    async def test_create_inventory_item_invalid(self, mock_brewfather_client, kwargs):
+    async def test_create_inventory_item_invalid(self, mock_brewfather_client, kwargs, codes):
         with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
-            result = await create_inventory_item(**kwargs)
+            result = await tool_error(create_inventory_item(**kwargs))
             mock_brewfather_client.create_inventory_item.assert_not_called()
-            assert result.startswith("Invalid request:")
+            assert error_codes(result) == codes
+
+    @pytest.mark.asyncio
+    async def test_create_inventory_item_duplicate_name(self, mock_brewfather_client):
+        existing = MagicMock(id="h9")
+        existing.name = "Citra"
+        mock_brewfather_client.get_inventory_list.return_value = MagicMock(root=[existing])
+        with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
+            result = await tool_error(create_inventory_item(kind="hops", name="citra"))
+            mock_brewfather_client.create_inventory_item.assert_not_called()
+            assert error_codes(result) == ["DUPLICATE_ITEM"] and 'item_id=\"h9\"' in result
+
+    @pytest.mark.asyncio
+    async def test_update_inventory_item_rename_to_existing_name(self, mock_brewfather_client):
+        existing = MagicMock(id="h9")
+        existing.name = "Citra"
+        mock_brewfather_client.get_inventory_list.return_value = MagicMock(root=[existing])
+        with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
+            result = await tool_error(
+                update_inventory_item(kind="hops", item_id="h1", fields={"name": "Citra"})
+            )
+            assert error_codes(result) == ["DUPLICATE_ITEM"]
+            await update_inventory_item(kind="hops", item_id="h9", fields={"name": "Citra"})
+            mock_brewfather_client.update_inventory.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_update_inventory_item(self, mock_brewfather_client):
@@ -631,12 +579,12 @@ class TestBrewfatherMCP:
         self, mock_brewfather_client, stock_field
     ):
         with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
-            result = await update_inventory_item(
-                kind="hops", item_id="h1", fields={stock_field: 5}
+            result = await tool_error(
+                update_inventory_item(kind="hops", item_id="h1", fields={stock_field: 5, "alpha": "x"})
             )
             mock_brewfather_client.update_inventory.assert_not_called()
-            assert result.startswith("Invalid request:")
-            assert "set_inventory" in result
+            assert error_codes(result) == ["INVALID_FIELD", "INVALID_FIELD"]
+            assert "set_inventory(" in result
 
     # --- search tools ---
 
@@ -682,9 +630,11 @@ class TestBrewfatherMCP:
     @pytest.mark.asyncio
     async def test_find_batches_invalid_status(self, mock_brewfather_client):
         with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
-            result = await find_batches(status="Done")
+            result = await tool_error(
+                find_batches(status="Done", order_by_direction="up")
+            )
             mock_brewfather_client.get_batches_list.assert_not_called()
-            assert result.startswith("Invalid request:")
+            assert error_codes(result) == ["INVALID_FIELD", "INVALID_FIELD"]
 
     @pytest.mark.asyncio
     async def test_find_batches_status_sent(self, mock_brewfather_client):
@@ -713,30 +663,35 @@ class TestBrewfatherMCP:
     @pytest.mark.asyncio
     async def test_list_inventory_in_stock_only(self, mock_brewfather_client):
         mock_brewfather_client.get_inventory_list.return_value = self._items(
-            MagicMock(spec=HopList), ["Citra"], inventory=100.0
+            MagicMock(spec=HopList), ["Citra"], inventory=100.0, type="Pellet", alpha=12.0, use="Boil"
         )
         with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
-            result = await list_inventory(kind="hops", in_stock_only=True)
+            result = await list_inventory(kind="hops")
             category, params = mock_brewfather_client.get_inventory_list.call_args.args
             assert category == InventoryCategory.HOPS
-            assert params.inventory_exists is True
-            assert result == "id0 | Citra | 100.0"
+            assert params.inventory_exists is True and params.inventory_negative is None
+            assert result.split("\n")[1].startswith("id0 | Citra | 100 | ")
 
     @pytest.mark.asyncio
     async def test_list_inventory_name_filter(self, mock_brewfather_client):
         mock_brewfather_client.get_inventory_list.return_value = self._items(
-            MagicMock(spec=HopList), ["Citra", "Saaz"], inventory=1.0
+            MagicMock(spec=HopList), ["Citra", "Saaz"], inventory=1.0, type="Pellet", alpha=12.0, use="Boil"
         )
         with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
             result = await list_inventory(kind="hops", name="SAAZ")
             assert "Saaz" in result and "Citra" not in result
-            assert await list_inventory(kind="hops", name="zzz") == "No hops found."
+            assert await list_inventory(kind="hops", name="zzz") == (
+                "No hops found in stock. (set in_stock_only=false to include items with no stock)"
+            )
+            assert await list_inventory(kind="hops", name="zzz", in_stock_only=False) == (
+                "No hops found."
+            )
 
     @pytest.mark.asyncio
     async def test_list_inventory_unknown_kind(self, mock_brewfather_client):
         with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
-            result = await list_inventory(kind="grains")
-            assert result.startswith("Invalid request:")
+            result = await tool_error(list_inventory(kind="grains"))
+            assert error_codes(result) == ["INVALID_FIELD"] and "field: kind" in result
 
     # --- recipe create / update ---
 
@@ -752,18 +707,18 @@ class TestBrewfatherMCP:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "kwargs",
+        "kwargs, codes",
         [
-            {"name": ""},
-            {"name": "Test", "fields": {"og": 1.05}},
-            {"name": "Test", "fields": {"name": "Other"}},
+            ({"name": ""}, ["MISSING_FIELD"]),
+            ({"name": "Test", "fields": {"og": 1.05}}, ["UNKNOWN_FIELD"]),
+            ({"name": "Test", "fields": {"name": "Other"}}, ["CONFLICT"]),
         ],
     )
-    async def test_create_recipe_invalid(self, mock_brewfather_client, kwargs):
+    async def test_create_recipe_invalid(self, mock_brewfather_client, kwargs, codes):
         with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
-            result = await create_recipe(**kwargs)
+            result = await tool_error(create_recipe(**kwargs))
             mock_brewfather_client.create_recipe.assert_not_called()
-            assert result.startswith("Invalid request:")
+            assert error_codes(result) == codes
 
     @pytest.mark.asyncio
     async def test_update_recipe(self, mock_brewfather_client):
@@ -777,9 +732,41 @@ class TestBrewfatherMCP:
     @pytest.mark.asyncio
     async def test_update_recipe_invalid(self, mock_brewfather_client):
         with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
-            result = await update_recipe(recipe_id="r1", fields={"hops": []})
+            result = await tool_error(update_recipe(recipe_id="r1", fields={"hops": []}))
             mock_brewfather_client.update_recipe.assert_not_called()
-            assert result.startswith("Invalid request:")
+            assert error_codes(result) == ["INVALID_FIELD"]
+
+    @pytest.mark.asyncio
+    async def test_recipe_ingredient_not_in_inventory(self, mock_brewfather_client):
+        citra = MagicMock(id="h1")
+        citra.name = "Citra"
+        mock_brewfather_client.get_inventory_list.return_value = MagicMock(root=[citra])
+        fields = {
+            "batchSize": 0.1,
+            "hops": [
+                {"_id": "h1", "name": "Citra", "amount": 20},
+                {"_id": "zz", "name": "Mosaic", "amount": 10},
+                {"name": "Nelson", "amount": 5},
+            ],
+        }
+        with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
+            result = await tool_error(update_recipe(recipe_id="r1", fields=fields))
+            mock_brewfather_client.update_recipe.assert_not_called()
+            assert error_codes(result) == [
+                "OUT_OF_RANGE", "INVENTORY_ITEM_NOT_FOUND", "INVENTORY_ITEM_NOT_FOUND"
+            ]
+            assert result.startswith("\n3 problems.")
+            assert 'field: hops[1]._id (name "Mosaic")' in result
+
+    @pytest.mark.asyncio
+    async def test_recipe_with_inventory_ingredients_is_sent(self, mock_brewfather_client):
+        citra = MagicMock(id="h1")
+        citra.name = "Citra"
+        mock_brewfather_client.get_inventory_list.return_value = MagicMock(root=[citra])
+        hops = [{"_id": "h1", "name": "Citra", "amount": 20, "use": "Boil", "time": 60}]
+        with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
+            await update_recipe(recipe_id="r1", fields={"hops": hops})
+            mock_brewfather_client.update_recipe.assert_called_once_with("r1", {"hops": hops})
 
     @pytest.mark.asyncio
     async def test_search_tools_warn_when_results_may_be_truncated(
@@ -788,7 +775,7 @@ class TestBrewfatherMCP:
         names = [f"Beer {i}" for i in range(500)]
         self._with_batches(mock_brewfather_client, names)
         mock_brewfather_client.get_inventory_list.return_value = self._items(
-            MagicMock(spec=HopList), names, inventory=1.0
+            MagicMock(spec=HopList), names, inventory=1.0, type="Pellet", alpha=12.0, use="Boil"
         )
         with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
             for result in (
@@ -897,3 +884,82 @@ async def test_readings_curve_description_names_the_zone():
 
     tools = {tool.name: tool for tool in await mcp.list_tools()}
     assert "same zone as the times" in tools["get_batch_readings_curve"].description
+
+
+# --- error paths of read tools -------------------------------------------------------
+
+from brewfather_mcp.errors import BrewfatherError, ErrorCode, Problem
+from brewfather_mcp.server import get_batch_readings_curve, get_batch_readings_summary
+
+
+@pytest.mark.asyncio
+async def test_inventory_summary_names_the_kind_that_failed(mock_brewfather_client, mock_mcp_context):
+    not_found = BrewfatherError(Problem(ErrorCode.API_ERROR, got="HTTP 503"))
+    with (
+        patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client),
+        patch("brewfather_mcp.server.mcp.get_context", return_value=mock_mcp_context),
+        patch("brewfather_mcp.server.get_fermentables_summary", return_value=[{"Name": "Malt"}]),
+        patch("brewfather_mcp.server.get_hops_summary", side_effect=not_found),
+        patch("brewfather_mcp.server.get_yeast_summary", side_effect=RuntimeError("boom")),
+        patch("brewfather_mcp.server.get_miscs_summary", return_value=[]),
+    ):
+        result = await inventory_summary()
+    assert "Name: Malt" in result
+    assert "Hops: NOT AVAILABLE\nERROR API_ERROR" in result
+    assert "Yeasts: NOT AVAILABLE\nERROR API_ERROR" in result and "RuntimeError: boom" in result
+
+
+@pytest.mark.asyncio
+async def test_inventory_summary_fails_when_every_kind_fails(mock_brewfather_client, mock_mcp_context):
+    denied = BrewfatherError(Problem(ErrorCode.PERMISSION_DENIED))
+    getters = ("get_fermentables_summary", "get_hops_summary", "get_yeast_summary", "get_miscs_summary")
+    with (
+        patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client),
+        patch("brewfather_mcp.server.mcp.get_context", return_value=mock_mcp_context),
+    ):
+        for getter in getters:
+            patch(f"brewfather_mcp.server.{getter}", side_effect=denied).start()
+        try:
+            result = await tool_error(inventory_summary())
+        finally:
+            patch.stopall()
+    assert error_codes(result) == ["PERMISSION_DENIED"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "kwargs, codes",
+    [
+        ({"points": 0}, ["OUT_OF_RANGE"]),
+        ({"since": "07/12/2026"}, ["INVALID_FIELD"]),
+        ({"since": "2026-12-07", "until": "2026-12-01"}, ["CONFLICT"]),
+        ({"points": 500, "until": "tomorrow"}, ["OUT_OF_RANGE", "INVALID_FIELD"]),
+    ],
+)
+async def test_readings_curve_invalid(mock_brewfather_client, kwargs, codes):
+    with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
+        result = await tool_error(get_batch_readings_curve(batch_id="b1", **kwargs))
+    mock_brewfather_client.get_batch_readings.assert_not_called()
+    assert error_codes(result) == codes
+
+
+@pytest.mark.asyncio
+async def test_readings_summary_limit(mock_brewfather_client):
+    with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
+        result = await tool_error(get_batch_readings_summary(batch_id="b1", limit=0))
+    assert error_codes(result) == ["OUT_OF_RANGE"] and "field: limit" in result
+
+
+@pytest.mark.asyncio
+async def test_misc_detail_shows_all_documented_fields(mock_brewfather_client):
+    misc = mock_brewfather_client.get_misc_detail.return_value
+    misc.configure_mock(
+        use="Mash", use_for="pH", time=10, time_is_days=False, unit="g",
+        amount_per_l=0.5, concentration=None, water_adjustment=True, user_notes="",
+        substitutes="", best_before_date="2027-03-31", manufacturing_date=None, hidden=False,
+    )
+    with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
+        result = await read_misc_detail("m1")
+    for line in ("Use: Mash", "Time: 10 min", "Inventory: 10.0 g", "Amount Per Liter: 0.5",
+                 "Concentration: N/A", "Best Before Date: 2027-03-31"):
+        assert line in result

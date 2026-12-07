@@ -102,9 +102,12 @@ The server also runs as a Cloudflare Python Worker named `brewfather-mcp`, MCP e
 - `base.py` contains shared types (MashStepType, FermentationStepType, etc)
 
 **Validation (`src/brewfather_mcp/validation.py`)**
-- Field allowlists, enums and ranges for every write (batches, inventory items, recipes). The API silently accepts unknown fields, so tools validate first and return `Invalid request: ...` without calling the API
-- `RateLimitError` in `api.py` is raised on HTTP 429 (500 calls/hour per key) and carries the `Retry-After` value
+- Field allowlists, enums and ranges for every write (batches, inventory items, recipes, and the values inside recipe ingredients). The API stores any field it gets, typos included (checked live), so the allowlists are the only protection. No HTTP calls here
 - Never add delete tools, and never grant `*.delete` scopes to the API key
+
+**Cross-consistency checks (`src/brewfather_mcp/consistency.py`)**
+- Checks that read the account before a write: recipe ingredients must be inventory items of the same kind, linked by `_id`, with the inventory name; no duplicate item names; no stock below zero unless `allow_negative`; no FG above OG
+- Read only, and at most one list per inventory kind (or one detail read) per write
 
 **Inventory Utilities (`src/brewfather_mcp/inventory.py`)**
 - Helper functions for creating inventory summaries
@@ -132,14 +135,14 @@ When developing, use `.env` file
 - VCR cassettes stored in `tests/cassettes/`
 - Test configuration in `tests/conftest.py` includes auth header filtering
 - Coverage configuration excludes test files
-- `scripts/live_check_writes.py --yes` exercises the write tools on scratch items in the real account (delete them in the app afterwards)
+- `PYTHONPATH=src uv run python scripts/live_check_writes.py --yes` exercises the write tools and the consistency checks on scratch items in the real account (delete them in the app afterwards)
 
 ### Key MCP Tools
 
 The server exposes these main tool categories:
-- **Inventory**: List/detail/search for fermentables, hops, yeasts, misc items (`list_inventory` takes `order_by` and `order_by_direction`); `set_inventory` (absolute or relative stock), `create_inventory_item`, `update_inventory_item`
+- **Inventory**: `list_inventory` is the one list tool for all four kinds (in stock by default, `in_stock_only=false`, `negative_only`, name filter, ordering); one detail tool per kind; `set_inventory` (absolute or relative stock), `create_inventory_item`, `update_inventory_item`
 - **Recipes**: List (with `order_by`/`order_by_direction`), search, detail, `create_recipe`, `update_recipe` (shallow merge: ingredient lists replace the whole list)
-- **Batches**: List (with `status`, `order_by`, `order_by_direction`), search, detail, and update brewing batches with measured values (batches cannot be created through the API)
+- **Batches**: List (with `status`, `order_by`, `order_by_direction`), search, detail, and update brewing batches with measured values. Batches cannot be created through the API: checked 2026-12-07 in the docs, the changelog and community clients, and `POST /v2/batches` returned `404 Cannot POST /v2/batches` (evidence in `docs/api-coverage.md`, "Batch creation"). Do not check again unless Brewfather announces it
 - **Readings**: `get_batch_readings_summary` (newest raw readings), `get_batch_readings_curve` (whole batch or a date range averaged into N time buckets, logic in `readings.py`), `get_batch_last_reading`, `get_batch_brewtracker`
 - **Summaries**: Combined inventory overviews and brewing style suggestions
 
@@ -154,6 +157,44 @@ The server exposes these main tool categories:
 - All API methods are async and use httpx
 - Pydantic models validate all API responses
 - MCP tools provide formatted string outputs for Claude consumption
-- Error handling logs exceptions and re-raises them
+- Errors follow the "Error handling" section below
 - Consistent URL building pattern using `_build_url()` method
 - The API sends times as UTC epochs. Format them only with the helpers in `utils.py`: `format_time()` adds the zone name (`2026-07-19 21:18:49 CEST`), `format_day()` gives a day, and `format_day_or_time()` is for day fields (brew, fermentation, bottling, best before). Brewfather stores a picked day as local midnight, so a midnight value shows as a day only. Never use `datetime.fromtimestamp()` without a zone: the output then depends on the machine (UTC on the Worker)
+
+## Error handling
+
+Every tool reports errors in one format, so the caller (an LLM) can fix its next call. `src/brewfather_mcp/errors.py` holds the format, the codes and the wrapper.
+
+- Register every tool with `@brewfather_tool(name=..., description=...)` in `server.py`. It wraps the tool with `tool_errors`, which returns an MCP tool error (`isError: true`). Any unexpected exception is logged with its traceback and returned as `API_ERROR`.
+- To report a problem, raise `BrewfatherError` with one `Problem` per thing that is wrong: `code`, `field` (a path such as `hops[2]._id`), `got`, `expected`, and `fix` (the next action, naming the tool to call). Collect every problem of a request and raise them together, so the caller can fix everything in one retry.
+- Validators (`validation.py`) and consistency checks (`consistency.py`) return or raise `Problem`s. The client (`api.py`) turns HTTP errors into `BrewfatherError` (`http_error`).
+
+| Code | Meaning |
+|---|---|
+| `INVALID_FIELD` | Wrong type, enum value or format, or null where a value is needed |
+| `UNKNOWN_FIELD` | Field not in the allowlist, or calculated by Brewfather |
+| `MISSING_FIELD` | A required value is missing |
+| `OUT_OF_RANGE` | Number outside its range (also negative stock, FG above OG) |
+| `CONFLICT` | Parameters that cannot go together |
+| `INVENTORY_ITEM_NOT_FOUND` | Recipe ingredient whose `_id` is not an inventory item of that kind |
+| `INVENTORY_ITEM_MISMATCH` | Recipe ingredient whose name differs from its inventory item |
+| `DUPLICATE_ITEM` | Another inventory item of the same kind has that name |
+| `NOT_FOUND` | API 404: the ID does not exist |
+| `API_REJECTED` | API 400/422; `got` holds the API's message |
+| `AUTH_FAILED` | API 401 or missing credentials |
+| `PERMISSION_DENIED` | API 403: the key does not have the scope |
+| `RATE_LIMITED` | API 429, with `Retry-After` |
+| `API_ERROR` | API 5xx, network error, unreadable response, or unexpected exception |
+
+To add a code: add it to `ErrorCode`, add a row to this table, and add a scenario that produces it in `tests/test_contract.py`. The contract tests fail until all three are done.
+
+## New tool checklist
+
+A tool is done when:
+
+1. It is registered with `@brewfather_tool`.
+2. Its error paths have tests (bad input, and each consistency check it runs).
+3. Its row in `docs/api-coverage.md` names it, with the API parameters it exposes, its gaps and its MCP-only checks.
+4. The tool list in `README.md` names it.
+
+`tests/test_contract.py` checks 1 and 3 for every registered tool.

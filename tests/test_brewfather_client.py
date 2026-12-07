@@ -8,11 +8,11 @@ from pathlib import Path
 from respx import MockRouter
 from typing import List, Tuple
 
+from brewfather_mcp.errors import BrewfatherError, ErrorCode
 from brewfather_mcp.api import (
     BrewfatherClient,
     BASE_URL,
     ListQueryParams,
-    RateLimitError,
     created_id,
 )
 from brewfather_mcp.types import (
@@ -89,59 +89,138 @@ version_mock = {
 }
 
 
+async def _error_of(call) -> BrewfatherError:
+    with pytest.raises(BrewfatherError) as caught:
+        await call
+    assert len(caught.value.problems) == 1
+    return caught.value
+
+
 @pytest.mark.asyncio
-async def test_http_error_handling_get(
+async def test_404_names_the_id_and_the_finder_tool(
     client: BrewfatherClient, respx_mock: MockRouter
 ):
-    respx_mock.get(f"{BASE_URL}/inventory/fermentables").mock(
-        return_value=httpx.Response(500)
+    respx_mock.get(f"{BASE_URL}/recipes/r1").mock(return_value=httpx.Response(404, text="Not Found"))
+    problem = (await _error_of(client.get_recipe_detail("r1"))).problems[0]
+    assert problem.code == ErrorCode.NOT_FOUND
+    assert problem.field == "recipe ID" and problem.got == "r1"
+    assert "find_recipes" in problem.fix
+
+
+@pytest.mark.asyncio
+async def test_404_inventory_item(client: BrewfatherClient, respx_mock: MockRouter):
+    respx_mock.patch(f"{BASE_URL}/inventory/hops/h1").mock(return_value=httpx.Response(404))
+    problem = (
+        await _error_of(client.update_inventory(InventoryCategory.HOPS, "h1", {"alpha": 5.0}))
+    ).problems[0]
+    assert problem.field == "hops inventory item ID" and problem.got == "h1"
+    assert 'list_inventory(kind="hops"' in problem.fix
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path, method, expected_text",
+    [
+        ("batches/b1", "get_batch_detail", "find_batches"),
+        ("batches/b1/readings/last", "get_batch_last_reading", "sensor reading"),
+        ("batches/b1/readings", "get_batch_readings", "sensor reading"),
+        ("batches/b1/brewtracker", "get_batch_brewtracker", "brew tracker"),
+    ],
+)
+async def test_404_batch_paths(
+    client: BrewfatherClient, respx_mock: MockRouter, path, method, expected_text
+):
+    respx_mock.get(f"{BASE_URL}/{path}").mock(return_value=httpx.Response(404))
+    problem = (await _error_of(getattr(client, method)("b1"))).problems[0]
+    assert problem.code == ErrorCode.NOT_FOUND and problem.got == "b1"
+    assert expected_text in f"{problem.expected} {problem.fix}"
+
+
+@pytest.mark.asyncio
+async def test_400_shows_the_api_body(client: BrewfatherClient, respx_mock: MockRouter):
+    errors = [{"field": "batchSize", "message": "must be a number"}]
+    respx_mock.patch(f"{BASE_URL}/recipes/r1").mock(return_value=httpx.Response(400, json=errors))
+    problem = (await _error_of(client.update_recipe("r1", {"batchSize": 20}))).problems[0]
+    assert problem.code == ErrorCode.API_REJECTED
+    assert problem.field == "PATCH /v2/recipes/r1"
+    assert problem.got == errors
+
+
+@pytest.mark.asyncio
+async def test_422_text_body(client: BrewfatherClient, respx_mock: MockRouter):
+    respx_mock.post(f"{BASE_URL}/inventory/hops").mock(
+        return_value=httpx.Response(422, text="Invalid inventory\n")
     )
-    with pytest.raises(httpx.HTTPStatusError):
-        await client.get_fermentables_list()
+    problem = (
+        await _error_of(client.create_inventory_item(InventoryCategory.HOPS, {"name": "x"}))
+    ).problems[0]
+    assert problem.code == ErrorCode.API_REJECTED and problem.got == "Invalid inventory"
 
 
 @pytest.mark.asyncio
-async def test_http_error_handling_patch(
-    client: BrewfatherClient, respx_mock: MockRouter
+async def test_401(client: BrewfatherClient, respx_mock: MockRouter):
+    respx_mock.patch(f"{BASE_URL}/batches/b1").mock(return_value=httpx.Response(401))
+    error = await _error_of(client.update_batch_detail("b1", {"status": "Completed"}))
+    assert error.codes == [ErrorCode.AUTH_FAILED]
+    assert "credentials" in error.problems[0].fix
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "method, path, call, scope",
+    [
+        ("get", "recipes/r1", lambda c: c.get_recipe_detail("r1"), "recipes.read"),
+        ("post", "recipes", lambda c: c.create_recipe({"name": "x"}), "recipes.write"),
+        (
+            "patch",
+            "inventory/miscs/m1",
+            lambda c: c.update_inventory(InventoryCategory.MISCS, "m1", {"inventory": 1}),
+            "inventory.write",
+        ),
+        ("get", "batches/b1", lambda c: c.get_batch_detail("b1"), "batches.read"),
+    ],
+)
+async def test_403_names_the_missing_scope(
+    client: BrewfatherClient, respx_mock: MockRouter, method, path, call, scope
 ):
-    batch_id = "error_batch"
-    respx_mock.patch(f"{BASE_URL}/batches/{batch_id}").mock(
-        return_value=httpx.Response(401)
-    )
-    with pytest.raises(httpx.HTTPStatusError):
-        await client.update_batch_detail(batch_id, {"status": "Failed"})
+    getattr(respx_mock, method)(f"{BASE_URL}/{path}").mock(return_value=httpx.Response(403))
+    problem = (await _error_of(call(client))).problems[0]
+    assert problem.code == ErrorCode.PERMISSION_DENIED
+    assert scope in problem.expected and scope in problem.fix
 
 
 @pytest.mark.asyncio
-async def test_rate_limit_get_with_retry_after(
-    client: BrewfatherClient, respx_mock: MockRouter
-):
-    respx_mock.get(f"{BASE_URL}/batches/b1").mock(
-        return_value=httpx.Response(429, headers={"Retry-After": "30"})
-    )
-    with pytest.raises(RateLimitError) as error:
-        await client.get_batch_detail("b1")
-    assert "30 seconds" in str(error.value)
-    assert "500 calls per hour" in str(error.value)
-    assert error.value.retry_after == "30"
+@pytest.mark.parametrize(
+    "headers, expected_fix",
+    [
+        ({"Retry-After": "30"}, "wait 30 seconds"),
+        ({"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}, "wait until Wed, 21 Oct 2026"),
+        ({}, "wait a few minutes"),
+    ],
+)
+async def test_429(client: BrewfatherClient, respx_mock: MockRouter, headers, expected_fix):
+    respx_mock.get(f"{BASE_URL}/batches/b1").mock(return_value=httpx.Response(429, headers=headers))
+    problem = (await _error_of(client.get_batch_detail("b1"))).problems[0]
+    assert problem.code == ErrorCode.RATE_LIMITED
+    assert "500 calls per hour" in problem.expected
+    assert problem.fix.startswith(expected_fix)
 
 
 @pytest.mark.asyncio
-async def test_rate_limit_patch_without_retry_after(
-    client: BrewfatherClient, respx_mock: MockRouter
-):
-    respx_mock.patch(f"{BASE_URL}/batches/b1").mock(return_value=httpx.Response(429))
-    with pytest.raises(RateLimitError) as error:
-        await client.update_batch_detail("b1", {"status": "Completed"})
-    assert error.value.retry_after is None
-    assert "try again later" in str(error.value)
-
-
-@pytest.mark.asyncio
-async def test_rate_limit_post(client: BrewfatherClient, respx_mock: MockRouter):
+async def test_429_on_writes(client: BrewfatherClient, respx_mock: MockRouter):
     respx_mock.post(f"{BASE_URL}/recipes").mock(return_value=httpx.Response(429))
-    with pytest.raises(RateLimitError):
-        await client._make_post_request(f"{BASE_URL}/recipes", {})
+    error = await _error_of(client._make_post_request(f"{BASE_URL}/recipes", {}))
+    assert error.codes == [ErrorCode.RATE_LIMITED]
+
+
+@pytest.mark.asyncio
+async def test_5xx(client: BrewfatherClient, respx_mock: MockRouter):
+    respx_mock.get(f"{BASE_URL}/inventory/fermentables").mock(
+        return_value=httpx.Response(503, text="Service Unavailable")
+    )
+    problem = (await _error_of(client.get_fermentables_list())).problems[0]
+    assert problem.code == ErrorCode.API_ERROR
+    assert problem.got == 'HTTP 503: "Service Unavailable"'
 
 
 @pytest.mark.asyncio
@@ -256,12 +335,6 @@ async def test_update_recipe_patch(client: BrewfatherClient, respx_mock: MockRou
 )
 def test_created_id(response, expected):
     assert created_id(response) == expected
-
-
-def test_rate_limit_error_with_http_date_retry_after():
-    error = RateLimitError("Wed, 21 Oct 2026 07:28:00 GMT")
-    assert "Retry after Wed, 21 Oct 2026 07:28:00 GMT." in str(error)
-    assert "seconds" not in str(error)
 
 
 class TestFermentables:
@@ -908,11 +981,12 @@ class TestLazyCredentials:
     def test_constructor_without_credentials_does_not_raise(self):
         BrewfatherClient()
 
-    def test_auth_without_credentials_raises_value_error_naming_both_variables(self):
+    def test_auth_without_credentials_raises_auth_failed_naming_both_variables(self):
         client = BrewfatherClient()
-        with pytest.raises(ValueError, match="BREWFATHER_API_USER_ID") as excinfo:
+        with pytest.raises(BrewfatherError, match="BREWFATHER_API_USER_ID") as excinfo:
             _ = client.auth
         assert "BREWFATHER_API_KEY" in str(excinfo.value)
+        assert excinfo.value.codes == [ErrorCode.AUTH_FAILED]
 
     def test_credentials_set_after_construction_are_used(self, monkeypatch):
         client = BrewfatherClient()
@@ -936,3 +1010,26 @@ class TestLazyCredentials:
             text=True,
         )
         assert result.returncode == 0, result.stderr
+
+
+# Shapes seen in the real account (2026-12-07). One odd item must not break a whole list.
+
+
+def test_hop_list_accepts_item_without_type_and_alpha():
+    hops = HopList.model_validate([
+        {"_id": "h1", "name": "Citra", "alpha": 12, "type": "Pellet", "inventory": 10},
+        {"_id": "h2", "name": "Made through the API", "inventory": None},
+    ])
+    assert hops.root[1].type is None and hops.root[1].alpha is None
+
+
+def test_fermentable_and_yeast_lists_accept_item_without_type():
+    assert FermentableList.model_validate([{"_id": "f1", "name": "Pale"}]).root[0].type is None
+    assert YeastList.model_validate([{"_id": "y1", "name": "US-05"}]).root[0].type is None
+
+
+def test_water_without_ph_values():
+    from brewfather_mcp.types.base import WaterSettings
+
+    for name in ("mash_ph", "acid_ph_adjustment", "sparge_acid_ph_adjustment"):
+        assert not WaterSettings.model_fields[name].is_required()

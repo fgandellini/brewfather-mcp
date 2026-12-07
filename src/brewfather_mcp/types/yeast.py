@@ -48,7 +48,7 @@ class YeastBase(BaseModel):
     Core yeast fields present in all contexts.
     """
     name: str
-    type: YeastType | str  # Use enum but allow string for compatibility
+    type: YeastType | str | None = None  # Optional: the API accepts items without it
     attenuation: float | None = None # Percentage (may be 0-100 or 0-1?)
 
     model_config = {
