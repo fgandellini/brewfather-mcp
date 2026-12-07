@@ -74,7 +74,11 @@ The four kinds (`fermentables`, `hops`, `miscs`, `yeasts`) have the same endpoin
 
 ### Undocumented inventory fields
 
-The detail responses contain fields that are not in the documented objects, for example `userNotes`, `bestBeforeDate`, `manufacturingDate`, `substitutes` and `usedIn`. The docs say that create and PATCH "validate and sanitize the same object shape returned by the corresponding GET endpoints", so some of them may be writable. Unknown: needs one check on a scratch item. Status: **missing (unconfirmed)**.
+The detail responses of items made by Brewfather contain fields that are not in the documented objects. For hops: `userNotes`, `bestBeforeDate`, `manufacturingDate`, `cohumulone`, `substitutes` and `usedIn`. The docs say that create and PATCH "validate and sanitize the same object shape returned by the corresponding GET endpoints".
+
+Live check on a scratch hop (2026-12-07): a PATCH with these six fields returned `200 Updated`, and a GET returned every value unchanged (dates as epoch milliseconds). But a PATCH with the made-up field `zzProbeField` was also stored. So the API stores any field, and a stored value alone does not prove that the app uses it. The evidence that these fields are real is that Brewfather's own items return them. Status: **missing**, to be added to the allowlist (dates as epoch milliseconds).
+
+Because the API stores unknown fields permanently, the MCP allowlists are the only protection against typos in field names.
 
 ## MCP-only tools and behaviors
 
@@ -96,7 +100,7 @@ Checked 2026-12-07. Result: the API cannot create a batch.
 - The API docs list no `POST /v2/batches` and no endpoint that brews a recipe into a batch. The docs search (`api.md?ask=...`) answers: "The documented API v2 does not provide an endpoint to create a batch or brew a recipe into one."
 - The changelog entry that opened API v2 writes lists recipe and inventory create, update and delete, batch measured-value updates and batch delete. It does not list batch create.
 - No community client creates batches: the `mcp-server-brewfather` package on PyPI, `node-red-contrib-brewfather` and the Home Assistant integration only read or update batches.
-- No live `POST /v2/batches` was sent, because no lead suggested that the endpoint exists.
+- Live test: `POST /v2/batches` with body `{"name": ..., "recipe": <full scratch recipe object>}` returned `404` with the HTML body `Cannot POST /v2/batches`. This is the default answer of the web framework for a route that does not exist, not a validation error. The route does not exist.
 
 ## Error responses of the API
 

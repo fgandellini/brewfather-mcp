@@ -93,10 +93,10 @@ Each one needs your approval. API calls are per write.
 | C4 | Refuse an `adjust` that makes the stock negative, unless `allow_negative=true` | `set_inventory` | `OUT_OF_RANGE` | 1 detail |
 | C5 | Refuse `measuredFg` higher than `measuredOg` (reads the other value from the batch when only one is sent) | `update_batch` | `OUT_OF_RANGE` | 0-1 detail |
 
-## Decisions needed before Task 1
+## Decisions (review of 2026-12-07)
 
-- **D1. Inventory link rule and existing recipes.** "Canary" has a hop that is not in the inventory. With the strict rule, an `update_recipe` that resends the hops list of "Canary" is refused until "Citra" is created in the inventory. Other fields (notes, batchSize, ...) are not affected, because only the lists that are sent are checked. Recommendation: keep the strict rule as specified. The fix text tells the caller to create the item (stock 0 is fine).
-- **D2. Batch creation probe.** No lead suggests `POST /v2/batches` exists, so I did not send one. If you still want the recorded HTTP status, I can send one `POST /v2/batches` with a scratch recipe ID (1 recipe create + 1 POST; the recipe stays for you to delete). Recommendation: skip it.
-- **D3. Per-kind list tools.** `list_fermentables`, `list_hops`, `list_yeasts` and `list_misc_items` take no parameters and overlap with `list_inventory`. Options: (a) remove them and keep `list_inventory` as the one list tool; (b) keep them and add the same parameters. Recommendation: (a), fewer tools for the LLM to choose from. It changes the tool list of existing clients.
-- **D4. Undocumented inventory fields** (`userNotes`, `bestBeforeDate`, `manufacturingDate`, ...). Finding out needs one write on a scratch hop. Recommendation: test it during Task 6 on the scratch hop and add the fields that are stored.
-- **D5. Further cross-checks C1-C5.** Which ones to add. Recommendation: C1, C2 and C3 (high value, no or one extra call); C4 and C5 later.
+- **D1. Inventory link rule: strict.** Approved as specified. "Canary" has a hop "Citra" that is not in the inventory; the user will update the inventory.
+- **D2. Batch creation probe: done.** `POST /v2/batches` returned `404 Cannot POST /v2/batches`. Recorded in `docs/api-coverage.md`.
+- **D3. Per-kind list tools: open.** The user asked what the difference is. Both kinds of tool call the same API endpoint (the API has no generic inventory endpoint). `list_hops` and the other per-kind tools show only items in stock, with 5-6 lines per item that include kind-specific fields (alpha, type, use, supplier, attenuation). `list_inventory` shows one line per item (`ID | name | stock`) and has filters and ordering. Proposal: add the kind-specific fields to the `list_inventory` line, then remove the four per-kind tools.
+- **D4. Undocumented inventory fields: tested.** Stored, but the API stores any field (see `docs/api-coverage.md`). Add them to the allowlist for every kind whose Brewfather items return them. Dates are epoch milliseconds.
+- **D5. Cross-checks: C1-C5 approved.** Implement them in Task 4 after the inventory link check.

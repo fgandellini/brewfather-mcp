@@ -139,7 +139,7 @@ When developing, use `.env` file
 The server exposes these main tool categories:
 - **Inventory**: List/detail/search for fermentables, hops, yeasts, misc items (`list_inventory` takes `order_by` and `order_by_direction`); `set_inventory` (absolute or relative stock), `create_inventory_item`, `update_inventory_item`
 - **Recipes**: List (with `order_by`/`order_by_direction`), search, detail, `create_recipe`, `update_recipe` (shallow merge: ingredient lists replace the whole list)
-- **Batches**: List (with `status`, `order_by`, `order_by_direction`), search, detail, and update brewing batches with measured values. Batches cannot be created through the API: checked 2026-12-07 in the docs, the changelog and community clients (evidence in `docs/api-coverage.md`, "Batch creation"). Do not check again unless Brewfather announces it
+- **Batches**: List (with `status`, `order_by`, `order_by_direction`), search, detail, and update brewing batches with measured values. Batches cannot be created through the API: checked 2026-12-07 in the docs, the changelog and community clients, and `POST /v2/batches` returned `404 Cannot POST /v2/batches` (evidence in `docs/api-coverage.md`, "Batch creation"). Do not check again unless Brewfather announces it
 - **Readings**: `get_batch_readings_summary` (newest raw readings), `get_batch_readings_curve` (whole batch or a date range averaged into N time buckets, logic in `readings.py`), `get_batch_last_reading`, `get_batch_brewtracker`
 - **Summaries**: Combined inventory overviews and brewing style suggestions
 
