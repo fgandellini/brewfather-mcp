@@ -884,3 +884,82 @@ async def test_readings_curve_description_names_the_zone():
 
     tools = {tool.name: tool for tool in await mcp.list_tools()}
     assert "same zone as the times" in tools["get_batch_readings_curve"].description
+
+
+# --- error paths of read tools -------------------------------------------------------
+
+from brewfather_mcp.errors import BrewfatherError, ErrorCode, Problem
+from brewfather_mcp.server import get_batch_readings_curve, get_batch_readings_summary
+
+
+@pytest.mark.asyncio
+async def test_inventory_summary_names_the_kind_that_failed(mock_brewfather_client, mock_mcp_context):
+    not_found = BrewfatherError(Problem(ErrorCode.API_ERROR, got="HTTP 503"))
+    with (
+        patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client),
+        patch("brewfather_mcp.server.mcp.get_context", return_value=mock_mcp_context),
+        patch("brewfather_mcp.server.get_fermentables_summary", return_value=[{"Name": "Malt"}]),
+        patch("brewfather_mcp.server.get_hops_summary", side_effect=not_found),
+        patch("brewfather_mcp.server.get_yeast_summary", side_effect=RuntimeError("boom")),
+        patch("brewfather_mcp.server.get_miscs_summary", return_value=[]),
+    ):
+        result = await inventory_summary()
+    assert "Name: Malt" in result
+    assert "Hops: NOT AVAILABLE\nERROR API_ERROR" in result
+    assert "Yeasts: NOT AVAILABLE\nERROR API_ERROR" in result and "RuntimeError: boom" in result
+
+
+@pytest.mark.asyncio
+async def test_inventory_summary_fails_when_every_kind_fails(mock_brewfather_client, mock_mcp_context):
+    denied = BrewfatherError(Problem(ErrorCode.PERMISSION_DENIED))
+    getters = ("get_fermentables_summary", "get_hops_summary", "get_yeast_summary", "get_miscs_summary")
+    with (
+        patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client),
+        patch("brewfather_mcp.server.mcp.get_context", return_value=mock_mcp_context),
+    ):
+        for getter in getters:
+            patch(f"brewfather_mcp.server.{getter}", side_effect=denied).start()
+        try:
+            result = await tool_error(inventory_summary())
+        finally:
+            patch.stopall()
+    assert error_codes(result) == ["PERMISSION_DENIED"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "kwargs, codes",
+    [
+        ({"points": 0}, ["OUT_OF_RANGE"]),
+        ({"since": "07/12/2026"}, ["INVALID_FIELD"]),
+        ({"since": "2026-12-07", "until": "2026-12-01"}, ["CONFLICT"]),
+        ({"points": 500, "until": "tomorrow"}, ["OUT_OF_RANGE", "INVALID_FIELD"]),
+    ],
+)
+async def test_readings_curve_invalid(mock_brewfather_client, kwargs, codes):
+    with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
+        result = await tool_error(get_batch_readings_curve(batch_id="b1", **kwargs))
+    mock_brewfather_client.get_batch_readings.assert_not_called()
+    assert error_codes(result) == codes
+
+
+@pytest.mark.asyncio
+async def test_readings_summary_limit(mock_brewfather_client):
+    with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
+        result = await tool_error(get_batch_readings_summary(batch_id="b1", limit=0))
+    assert error_codes(result) == ["OUT_OF_RANGE"] and "field: limit" in result
+
+
+@pytest.mark.asyncio
+async def test_misc_detail_shows_all_documented_fields(mock_brewfather_client):
+    misc = mock_brewfather_client.get_misc_detail.return_value
+    misc.configure_mock(
+        use="Mash", use_for="pH", time=10, time_is_days=False, unit="g",
+        amount_per_l=0.5, concentration=None, water_adjustment=True, user_notes="",
+        substitutes="", best_before_date="2027-03-31", manufacturing_date=None, hidden=False,
+    )
+    with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
+        result = await read_misc_detail("m1")
+    for line in ("Use: Mash", "Time: 10 min", "Inventory: 10.0 g", "Amount Per Liter: 0.5",
+                 "Concentration: N/A", "Best Before Date: 2027-03-31"):
+        assert line in result
