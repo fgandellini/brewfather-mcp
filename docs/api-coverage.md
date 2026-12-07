@@ -1,0 +1,109 @@
+# Brewfather API v2 coverage
+
+This file maps every Brewfather API v2 endpoint to the MCP tools that use it.
+Update the row of an endpoint when you add or change a tool (see "New tool checklist" in `CLAUDE.md`).
+
+Sources: https://docs.brewfather.app/api.md, https://docs.brewfather.app/api/types.md and https://docs.brewfather.app/api/enums.md (read 2026-12-07), plus read-only live calls.
+
+Gap labels:
+
+- **missing**: the API supports it and no tool exposes it.
+- **partial**: a tool exposes it, but not completely.
+- **intentionally excluded**: not exposed on purpose (the reason is given).
+
+## Shared list parameters
+
+All list endpoints (`GET /batches`, `GET /recipes`, `GET /inventory/{kind}`) accept `include`, `complete`, `limit` (max 50), `start_after`, `order_by` and `order_by_direction`. Batches also accept `status`. Inventory lists also accept `inventory_exists` and `inventory_negative`.
+
+The MCP handles some of them in the same way for every list tool:
+
+- `limit` and `start_after`: the client reads all pages (50 items per page) up to 500 items, so the caller does not page. **Intentionally excluded** as tool parameters. Above 500 items the result is cut and the search tools say so (`_truncation_note`).
+- `include`: fixed per tool (`RECIPE_LIST_INCLUDE`, `BATCH_LIST_INCLUDE`) to show OG, FG, IBU, ABV and color. **Intentionally excluded**: tools return formatted text, not raw fields.
+- `complete`: not used. **Intentionally excluded**: no tool needs full objects in a list, and it makes responses much larger.
+
+All detail endpoints accept `include`. With no `include` the API returns all fields, so the MCP does not send it. **Intentionally excluded.**
+
+## Batches
+
+| Endpoint | Method | MCP tool | Params supported by API | Params exposed by MCP | Gaps | MCP-only checks |
+|---|---|---|---|---|---|---|
+| `/batches` | GET | `list_batches` | shared list params, `status` | `status`, `order_by`, `order_by_direction` | none besides the shared exclusions | `status` checked against the 6 valid values; `order_by_direction` must be `asc`/`desc` and needs `order_by` |
+| `/batches` | GET | `find_batches` | same as above | `name`, `status` | **partial**: no `order_by`/`order_by_direction` | local case-insensitive name match; truncation note above 500 items |
+| `/batches/:id` | GET | `get_batch_detail` | `include` | `batch_id` | none | compares measured values with recipe targets (deltas) |
+| `/batches/:id` | PATCH | `update_batch` | `status` and the 12 measured fields in the docs; `null` clears | all 12 fields, `status`, `clear_fields` | none | field allowlist, ranges from the docs, no NaN/infinity/bool, a field cannot be both set and cleared, `status` cannot be cleared |
+| `/batches/:id` | DELETE | none | | | **intentionally excluded**: project rule, no delete tools and no `*.delete` scopes | |
+| `/batches` | POST | none | does not exist | | **intentionally excluded**: no such endpoint (see "Batch creation" below) | |
+| `/batches/:id/readings` | GET | `get_batch_readings_summary`, `get_batch_readings_curve` | none | summary: `limit`; curve: `points`, `since`, `until` | **partial**: no tool returns the full raw list. Intentional: a fermentation can have thousands of readings | curve averages readings into time buckets; summary adds a trend |
+| `/batches/:id/readings/last` | GET | `get_batch_last_reading` | none | `batch_id` | none | |
+| `/batches/:id/brewtracker` | GET | `get_batch_brewtracker` | none | `batch_id` | none | formatted stage and step progress |
+
+## Recipes
+
+| Endpoint | Method | MCP tool | Params supported by API | Params exposed by MCP | Gaps | MCP-only checks |
+|---|---|---|---|---|---|---|
+| `/recipes` | GET | `list_recipes` | shared list params | `order_by`, `order_by_direction` | none besides the shared exclusions | `order_by_direction` checks |
+| `/recipes` | GET | `find_recipes` | same as above | `name` | **partial**: no `order_by`/`order_by_direction` | local case-insensitive name match; truncation note |
+| `/recipes/:id` | GET | `get_recipe_detail` | `include` | `recipe_id` | none | |
+| `/recipes` | POST | `create_recipe` | every field of the Recipe Object except server-managed and calculated ones | `name`, `fields` (allowlist `RECIPE_FIELDS`) | **partial**: `img_url` is in the Recipe Object but not in the allowlist | allowlist rejects unknown and calculated fields (`og`, `ibu`, `data`, ...); `name` required; `type`, `ibuFormula` enums; ranges for `batchSize`, `efficiency`, `mashEfficiency`, `carbonation` |
+| `/recipes/:id` | PATCH | `update_recipe` | same fields; shallow merge; `null` or `""` clears an optional field | `recipe_id`, `fields` | **partial**: `img_url` missing (as above) | as create, plus: empty or `null` ingredient lists refused (they erase all ingredients); `null` only for `author`, `style`, `styleConformity` (the API allows `null` on more fields; `""` still clears text) |
+| `/recipes/:id` | DELETE | none | | | **intentionally excluded**: project rule | |
+
+## Inventory
+
+The four kinds (`fermentables`, `hops`, `miscs`, `yeasts`) have the same endpoints and the same list parameters.
+
+| Endpoint | Method | MCP tool | Params supported by API | Params exposed by MCP | Gaps | MCP-only checks |
+|---|---|---|---|---|---|---|
+| `/inventory/fermentables` | GET | `list_inventory`, `list_fermentables` | shared list params, `inventory_exists`, `inventory_negative` | `list_inventory`: `kind`, `name`, `in_stock_only` (= `inventory_exists`), `order_by`, `order_by_direction`. `list_fermentables`: none (always `inventory_exists=true`) | **missing**: `inventory_negative`. **partial**: `list_fermentables` takes no parameters | `kind` checked; local name match; truncation note |
+| `/inventory/hops` | GET | `list_inventory`, `list_hops` | as fermentables | as fermentables (`list_hops`: none) | as fermentables | as fermentables |
+| `/inventory/miscs` | GET | `list_inventory`, `list_misc_items` | as fermentables | as fermentables (`list_misc_items`: none) | as fermentables | as fermentables |
+| `/inventory/yeasts` | GET | `list_inventory`, `list_yeasts` | as fermentables | as fermentables (`list_yeasts`: none) | as fermentables | as fermentables |
+| `/inventory/fermentables/:id` | GET | `get_fermentable_detail` | `include` | `identifier` | none | |
+| `/inventory/hops/:id` | GET | `get_hop_detail` | `include` | `identifier` | none | |
+| `/inventory/miscs/:id` | GET | `get_misc_detail` | `include` | `item_id` | **partial** (output): shows only ID, name, type, stock and notes; not use, time, unit, amountPerL, concentration, cost | |
+| `/inventory/yeasts/:id` | GET | `get_yeast_detail` | `include` | `identifier` | none | |
+| `/inventory/fermentables` | POST | `create_inventory_item` | Fermentable Object fields (server-managed ones ignored), `inventory` | `kind`, `name`, `fields`, `amount` (= `inventory`) | see "Undocumented inventory fields" | allowlist `INVENTORY_FIELDS`; enums from enums.md; numbers must be finite |
+| `/inventory/hops` | POST | `create_inventory_item` | Hop Object fields, `inventory` | as above | as above | as above |
+| `/inventory/miscs` | POST | `create_inventory_item` | Misc Object fields, `inventory` | as above | as above | as above |
+| `/inventory/yeasts` | POST | `create_inventory_item` | Yeast Object fields, `inventory` | as above | as above | as above |
+| `/inventory/fermentables/:id` | PATCH | `set_inventory` (stock), `update_inventory_item` (fields) | stock mode (`inventory`, `inventory_adjust`) or partial update; both can be combined in one call | `set_inventory`: `kind`, `item_id`, `amount` or `adjust`. `update_inventory_item`: `kind`, `item_id`, `fields` | **intentionally excluded**: stock and field changes in one call (two tools keep each call simple); numeric strings for stock (numbers only) | exactly one of `amount`/`adjust`; stock fields refused in `update_inventory_item`; `null` only for fields that the docs type as nullable |
+| `/inventory/hops/:id` | PATCH | `set_inventory`, `update_inventory_item` | as fermentables | as fermentables | as fermentables | as fermentables |
+| `/inventory/miscs/:id` | PATCH | `set_inventory`, `update_inventory_item` | as fermentables | as fermentables | as fermentables | as fermentables |
+| `/inventory/yeasts/:id` | PATCH | `set_inventory`, `update_inventory_item` | as fermentables | as fermentables | as fermentables | as fermentables |
+| `/inventory/{kind}/:id` | DELETE | none | | | **intentionally excluded**: project rule | |
+
+### Undocumented inventory fields
+
+The detail responses contain fields that are not in the documented objects, for example `userNotes`, `bestBeforeDate`, `manufacturingDate`, `substitutes` and `usedIn`. The docs say that create and PATCH "validate and sanitize the same object shape returned by the corresponding GET endpoints", so some of them may be writable. Unknown: needs one check on a scratch item. Status: **missing (unconfirmed)**.
+
+## MCP-only tools and behaviors
+
+| Tool / behavior | What it does | API calls |
+|---|---|---|
+| `inventory_summary` | Overview of all four inventory kinds | 4 list calls |
+| `list_inventory_categories` | Static list of kinds. It does not list `miscs` (bug) | none |
+| `suggest_beer_styles` (prompt) | Prompt that asks for BJCP styles that fit the inventory | none |
+| `find_batches`, `find_recipes`, `list_inventory` name filter | Local case-insensitive substring search (the API has no name filter) | 1 paginated list |
+| `get_batch_readings_curve` | Averages readings into N time buckets, optional day range | 1 |
+| Write validation (`validation.py`) | Allowlists, enums and ranges before every write | none |
+| Rate limit | HTTP 429 becomes `RateLimitError` with `Retry-After` | none |
+| Time display | All times in `BREWFATHER_MCP_TIMEZONE` with the zone name | none |
+
+## Batch creation
+
+Checked 2026-12-07. Result: the API cannot create a batch.
+
+- The API docs list no `POST /v2/batches` and no endpoint that brews a recipe into a batch. The docs search (`api.md?ask=...`) answers: "The documented API v2 does not provide an endpoint to create a batch or brew a recipe into one."
+- The changelog entry that opened API v2 writes lists recipe and inventory create, update and delete, batch measured-value updates and batch delete. It does not list batch create.
+- No community client creates batches: the `mcp-server-brewfather` package on PyPI, `node-red-contrib-brewfather` and the Home Assistant integration only read or update batches.
+- No live `POST /v2/batches` was sent, because no lead suggested that the endpoint exists.
+
+## Error responses of the API
+
+The API is not completely permissive. It returns:
+
+- `400` with text (`Missing body`, `Missing ID`, `Invalid inventory`, `Invalid inventory_adjust`) or a JSON array of validation errors.
+- `401` (bad credentials), `403` (the key does not have the scope), `404` (no such ID, or no reading/brew tracker for the batch), `429` (rate limit, with `Retry-After`).
+- `200` with `Nothing to update` when an inventory PATCH has no valid field.
+
+Today the MCP shows none of these response bodies to the caller: an HTTP error is raised as `httpx.HTTPStatusError` and the caller sees only the status line.
