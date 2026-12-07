@@ -135,7 +135,7 @@ When developing, use `.env` file
 - VCR cassettes stored in `tests/cassettes/`
 - Test configuration in `tests/conftest.py` includes auth header filtering
 - Coverage configuration excludes test files
-- `scripts/live_check_writes.py --yes` exercises the write tools on scratch items in the real account (delete them in the app afterwards)
+- `PYTHONPATH=src uv run python scripts/live_check_writes.py --yes` exercises the write tools and the consistency checks on scratch items in the real account (delete them in the app afterwards)
 
 ### Key MCP Tools
 

@@ -191,9 +191,9 @@ uv run pytest
 
 ### Checking the write tools against the real API
 
-`scripts/live_check_writes.py` creates one scratch recipe and one scratch hop (both named `ZZ-MCP-SCRATCH ...`) in your account and exercises the write tools on them. The server cannot delete, so remove the two items in the Brewfather app afterwards.
+`scripts/live_check_writes.py` creates one scratch recipe and one scratch hop (both named `ZZ-MCP-SCRATCH ...`) in your account and exercises the write tools and the consistency checks on them. The server cannot delete, so remove the two items in the Brewfather app afterwards.
 ```bash
-uv run python scripts/live_check_writes.py --yes
+PYTHONPATH=src uv run python scripts/live_check_writes.py --yes
 ```
 
 ### Testing the Server Locally
