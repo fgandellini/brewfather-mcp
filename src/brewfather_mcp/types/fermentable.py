@@ -34,7 +34,7 @@ class FermentableBase(InventoryItem):
     Core fermentable fields present in all contexts.
     """
     name: str
-    type: FermentableType | str  # Use enum but allow string for compatibility
+    type: FermentableType | str | None = None  # Optional: the API accepts items without it
     supplier: str | None = None
     attenuation: float | None = None
 

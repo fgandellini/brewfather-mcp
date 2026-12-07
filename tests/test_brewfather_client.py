@@ -1010,3 +1010,26 @@ class TestLazyCredentials:
             text=True,
         )
         assert result.returncode == 0, result.stderr
+
+
+# Shapes seen in the real account (2026-12-07). One odd item must not break a whole list.
+
+
+def test_hop_list_accepts_item_without_type_and_alpha():
+    hops = HopList.model_validate([
+        {"_id": "h1", "name": "Citra", "alpha": 12, "type": "Pellet", "inventory": 10},
+        {"_id": "h2", "name": "Made through the API", "inventory": None},
+    ])
+    assert hops.root[1].type is None and hops.root[1].alpha is None
+
+
+def test_fermentable_and_yeast_lists_accept_item_without_type():
+    assert FermentableList.model_validate([{"_id": "f1", "name": "Pale"}]).root[0].type is None
+    assert YeastList.model_validate([{"_id": "y1", "name": "US-05"}]).root[0].type is None
+
+
+def test_water_without_ph_values():
+    from brewfather_mcp.types.base import WaterSettings
+
+    for name in ("mash_ph", "acid_ph_adjustment", "sparge_acid_ph_adjustment"):
+        assert not WaterSettings.model_fields[name].is_required()

@@ -125,17 +125,22 @@ async def test_wrapper_explains_network_errors():
 
 @pytest.mark.asyncio
 async def test_wrapper_explains_unexpected_response_shape():
-    class Model(BaseModel):
+    class Item(BaseModel):
         x: int
+
+    class Model(BaseModel):
+        items: list[Item]
 
     @tool_errors
     async def tool() -> str:
-        Model.model_validate({"x": "not a number"})
+        Model.model_validate({"items": [{"x": 1}, {"x": "not a number"}, {}]})
         return "unreachable"
 
     with pytest.raises(ToolError) as caught:
         await tool()
-    assert "response that the MCP could not read" in str(caught.value)
+    text = str(caught.value)
+    assert "response that the MCP could not read" in text
+    assert "2 field(s) with an unexpected format: items[1].x (int_parsing), items[2].x (missing)" in text
 
 
 def test_unwrapped_function_is_detected():

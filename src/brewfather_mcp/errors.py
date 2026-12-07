@@ -121,10 +121,15 @@ def unexpected_error(error: Exception) -> BrewfatherError:
             )
         )
     if isinstance(error, ValidationError):
+        fields = [
+            "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in e["loc"]).lstrip(".")
+            + f" ({e['type']})"
+            for e in error.errors()[:3]
+        ]
         return BrewfatherError(
             Problem(
                 ErrorCode.API_ERROR,
-                got=f"{error.error_count()} field(s) with an unexpected format",
+                got=f"{error.error_count()} field(s) with an unexpected format: {', '.join(fields)}",
                 expected="a response in the format that the MCP knows",
                 fix=(
                     "Brewfather sent a response that the MCP could not read; do not retry. "

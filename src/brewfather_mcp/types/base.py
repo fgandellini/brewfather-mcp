@@ -186,9 +186,10 @@ class WaterSettings(BaseModel):
     sparge_adjustments: WaterAdjustment = Field(alias="spargeAdjustments")
     total_adjustments: WaterAdjustment = Field(alias="totalAdjustments")
     enable_sparge_adjustments: bool = Field(alias="enableSpargeAdjustments")
-    mash_ph: float = Field(alias="mashPh")
-    acid_ph_adjustment: float = Field(alias="acidPhAdjustment")
-    sparge_acid_ph_adjustment: float = Field(alias="spargeAcidPhAdjustment")
+    # Missing on some real recipes (seen on a batch recipe, 2026-12-07)
+    mash_ph: float | None = Field(alias="mashPh", default=None)
+    acid_ph_adjustment: float | None = Field(alias="acidPhAdjustment", default=None)
+    sparge_acid_ph_adjustment: float | None = Field(alias="spargeAcidPhAdjustment", default=None)
 
     model_config = {
         "populate_by_name": True,
