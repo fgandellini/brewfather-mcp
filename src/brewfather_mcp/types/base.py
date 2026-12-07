@@ -1,6 +1,17 @@
 from datetime import datetime, timezone
 from enum import StrEnum
-from pydantic import BaseModel, RootModel, Field
+from pydantic import BaseModel, RootModel, Field, PrivateAttr
+
+class ApiData(BaseModel):
+    """A detail model that also keeps the whole API response, so tools can show
+    the fields that the model does not declare. The client sets it."""
+
+    _api_data: dict = PrivateAttr(default_factory=dict)
+
+    @property
+    def api_data(self) -> dict:
+        return self._api_data
+
 
 class Timestamp(BaseModel):
     """Represents a timestamp with seconds and nanoseconds."""
@@ -78,6 +89,10 @@ class BoilStep(BaseModel):
 
 class EquipmentProfile(BaseModel):
     name: str
+
+    # Profiles hold many more fields than EquipmentProfileDetail declares; keep them all
+    model_config = {"extra": "allow"}
+
 class EquipmentProfileDetail(EquipmentProfile):
     """Equipment profile with brewing equipment settings"""
     name: str

@@ -2,7 +2,7 @@ from typing import List
 from pydantic import BaseModel, Field, RootModel, field_validator
 from enum import StrEnum
 
-from .base import VersionedModel
+from .base import ApiData, VersionedModel
 from .inventory import InventoryItem
 import brewfather_mcp.utils as utils
 
@@ -50,7 +50,7 @@ class Misc(MiscBase, InventoryItem):
     }
 
 
-class MiscDetail(Misc, VersionedModel):
+class MiscDetail(Misc, VersionedModel, ApiData):
     """
     Extended misc model with all additional properties from inventory detail context.
     """

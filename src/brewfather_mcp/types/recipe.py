@@ -2,7 +2,7 @@ from typing import Any, Dict
 from pydantic import BaseModel, Field, RootModel, field_validator
 from enum import StrEnum
 
-from .base import BoilStep, EquipmentProfile, EquipmentProfileDetail, FermentationSchedule, FgFormula, IbuFormula, MashSchedule, Timestamp, WaterSettings
+from .base import ApiData, BoilStep, EquipmentProfile, EquipmentProfileDetail, FermentationSchedule, FgFormula, IbuFormula, MashSchedule, Timestamp, WaterSettings
 from .fermentable import RecipeFermentable
 from .hop import RecipeHop
 from .misc import RecipeMisc
@@ -55,7 +55,7 @@ class Recipe(BaseModel):
         "populate_by_name": True,
     }
 
-class RecipeDetail(Recipe):
+class RecipeDetail(Recipe, ApiData):
     """Detailed recipe model with all properties"""
     # Basic properties
     batch_size: float | None = Field(alias="batchSize", default=None)

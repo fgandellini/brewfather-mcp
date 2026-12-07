@@ -3,6 +3,8 @@
 from typing import List, Optional, Dict, Any, Union
 from pydantic import BaseModel, Field, RootModel
 
+from .base import ApiData
+
 
 class BrewTrackerStep(BaseModel):
     """Individual step in a brewing stage"""
@@ -37,7 +39,7 @@ class BrewTrackerStage(BaseModel):
     }
 
 
-class BrewTrackerStatus(BaseModel):
+class BrewTrackerStatus(ApiData):
     """Complete brewtracker status for a batch"""
     id: Optional[str] = Field(alias="_id", default=None)
     name: Optional[str] = None
@@ -99,6 +101,6 @@ class BatchReadingsList(RootModel[List[BatchReading]]):
     pass
 
 
-class LastReading(BatchReading):
+class LastReading(BatchReading, ApiData):
     """Most recent reading from batch sensors - same structure as BatchReading"""
     pass

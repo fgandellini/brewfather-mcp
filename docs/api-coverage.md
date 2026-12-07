@@ -23,6 +23,10 @@ The MCP handles some of them in the same way for every list tool:
 
 All detail endpoints accept `include`. With no `include` the API returns all fields, so the MCP does not send it. **Intentionally excluded.**
 
+Every detail tool shows the whole API response: a readable summary, then every field under `ALL API FIELDS` (`format_api_data` in `formatter.py`). The inventory detail tools show only the full fields. Fields that the models do not declare are kept too (`ApiData.api_data`), so a new API field shows without a code change.
+
+Equipment profiles have no API endpoint. Each recipe (and the recipe in each batch) holds a copy of its profile in `equipment`. `get_recipe_detail` and `get_batch_detail` show its main values in the summary and all of it in the full fields.
+
 ## Batches
 
 | Endpoint | Method | MCP tool | Params supported by API | Params exposed by MCP | Gaps | MCP-only checks |

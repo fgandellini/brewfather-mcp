@@ -1033,3 +1033,20 @@ def test_water_without_ph_values():
 
     for name in ("mash_ph", "acid_ph_adjustment", "sparge_acid_ph_adjustment"):
         assert not WaterSettings.model_fields[name].is_required()
+
+
+@pytest.mark.asyncio
+async def test_detail_keeps_the_whole_api_response(client: BrewfatherClient, respx_mock: MockRouter):
+    body = {"_id": "h1", "name": "Citra", "alpha": 12.0, "zzFieldNoModelDeclares": {"a": [1, 2]}}
+    respx_mock.get(f"{BASE_URL}/inventory/hops/h1").mock(return_value=httpx.Response(200, json=body))
+    hop = await client.get_hop_detail("h1")
+    assert hop.alpha == 12.0
+    assert hop.api_data == body
+
+
+def test_equipment_keeps_undeclared_fields():
+    recipe = RecipeDetail.model_validate({
+        "_id": "r1", "name": "R", "type": "All Grain",
+        "equipment": {"name": "G30", "boilSize": 17.58, "mashTunLoss": 0},
+    })
+    assert recipe.equipment.model_dump(by_alias=True)["boilSize"] == 17.58

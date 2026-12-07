@@ -24,6 +24,7 @@ from .types import (
     BatchDetail,
     BatchList,
 )
+from .types.base import ApiData
 from .types.brewtracker import BrewTrackerStatus, BatchReadingsList, LastReading
 
 BASE_URL: str = "https://api.brewfather.app/v2"
@@ -276,6 +277,13 @@ class BrewfatherClient:
                     debug_file.write(response.text)
             return response.text
 
+    @staticmethod
+    def _detail[T: ApiData](model_class: type[T], json_response: str) -> T:
+        """Parse a detail response and keep the whole response on the model."""
+        item = model_class.model_validate_json(json_response)
+        item._api_data = json.loads(json_response)
+        return item
+
     async def _make_patch_request(self, url: str, data: dict) -> None:
         async with httpx.AsyncClient(auth=self.auth) as client:
             response = await client.patch(url, json=data)
@@ -378,7 +386,7 @@ class BrewfatherClient:
             f"inventory/{InventoryCategory.FERMENTABLES}", id=id
         )
         json_response = await self._make_request(url)
-        return FermentableDetail.model_validate_json(json_response)
+        return self._detail(FermentableDetail, json_response)
 
     async def update_inventory(
         self, category: InventoryCategory, id: str, data: dict
@@ -427,7 +435,7 @@ class BrewfatherClient:
     async def get_batch_detail(self, id: str) -> BatchDetail:
         url = self._build_url("batches", id=id)
         json_response = await self._make_request(url)
-        return BatchDetail.model_validate_json(json_response)
+        return self._detail(BatchDetail, json_response)
 
     async def update_batch_detail(self, id: str, data: dict) -> None:
         url = self._build_url("batches", id=id)
@@ -448,7 +456,7 @@ class BrewfatherClient:
     async def get_recipe_detail(self, id: str) -> RecipeDetail:
         url = self._build_url("recipes", id=id)
         json_response = await self._make_request(url)
-        return RecipeDetail.model_validate_json(json_response)
+        return self._detail(RecipeDetail, json_response)
 
     # Add similar patterns for other inventory types (hops, yeasts, miscs)...
     async def get_hops_list(
@@ -465,7 +473,7 @@ class BrewfatherClient:
             f"inventory/{InventoryCategory.HOPS}", id=id
         )
         json_response = await self._make_request(url)
-        return HopDetail.model_validate_json(json_response)
+        return self._detail(HopDetail, json_response)
     
     async def get_yeasts_list(
         self, query_params: ListQueryParams | None = None
@@ -481,7 +489,7 @@ class BrewfatherClient:
             f"inventory/{InventoryCategory.YEASTS}", id=id
         )
         json_response = await self._make_request(url)
-        return YeastDetail.model_validate_json(json_response)
+        return self._detail(YeastDetail, json_response)
     
     async def get_miscs_list(
         self, query_params: ListQueryParams | None = None
@@ -497,14 +505,14 @@ class BrewfatherClient:
             f"inventory/{InventoryCategory.MISCS}", id=id
         )
         json_response = await self._make_request(url)
-        return MiscDetail.model_validate_json(json_response)
+        return self._detail(MiscDetail, json_response)
     
     # Brewtracker endpoints
     async def get_batch_brewtracker(self, batch_id: str) -> BrewTrackerStatus:
         """Get brewtracker status for a batch"""
         url = self._build_url("batches", id=f"{batch_id}/brewtracker")
         json_response = await self._make_request(url)
-        return BrewTrackerStatus.model_validate_json(json_response)
+        return self._detail(BrewTrackerStatus, json_response)
     
     async def get_batch_readings(self, batch_id: str) -> BatchReadingsList:
         """Get all readings for a batch"""
@@ -516,4 +524,4 @@ class BrewfatherClient:
         """Get last reading for a batch"""
         url = self._build_url("batches", id=f"{batch_id}/readings/last")
         json_response = await self._make_request(url)
-        return LastReading.model_validate_json(json_response)
+        return self._detail(LastReading, json_response)

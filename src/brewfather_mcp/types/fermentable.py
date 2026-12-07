@@ -4,7 +4,7 @@ from enum import StrEnum
 
 from brewfather_mcp import utils
 
-from .base import VersionedModel
+from .base import ApiData, VersionedModel
 from .inventory import InventoryItem
 
 
@@ -42,7 +42,7 @@ class FermentableBase(InventoryItem):
         "populate_by_name": True,
     }
 
-class FermentableDetail(FermentableBase, VersionedModel):
+class FermentableDetail(FermentableBase, VersionedModel, ApiData):
     color: float | None = None
     potential: float | None = None
     potential_percentage: float | None = Field(alias="potentialPercentage", default=None)

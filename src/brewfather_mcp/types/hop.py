@@ -2,7 +2,7 @@ from typing import List
 from pydantic import BaseModel, Field, RootModel, field_validator
 from enum import StrEnum
 
-from .base import VersionedModel, TimeUnit
+from .base import ApiData, VersionedModel, TimeUnit
 from .inventory import InventoryItem
 import brewfather_mcp.utils as utils
 
@@ -58,7 +58,7 @@ class Hop(HopBase, InventoryItem):
     }
 
 
-class HopDetail(Hop, VersionedModel):
+class HopDetail(Hop, VersionedModel, ApiData):
     """
     Extended hop model with all additional properties from inventory detail context.
     """
