@@ -6,6 +6,8 @@ import os
 import httpx
 import urllib.parse
 
+from .errors import BrewfatherError, ErrorCode, Problem, show_value
+
 logger = logging.getLogger(__name__)
 from .types import (
     FermentableDetail,
@@ -28,20 +30,146 @@ BASE_URL: str = "https://api.brewfather.app/v2"
 LIST_PAGE_SIZE = 50  # API maximum
 LIST_MAX_PAGES = 10  # safety limit; one list call reads at most 500 items
 
-class RateLimitError(Exception):
-    """Raised when Brewfather answers HTTP 429 (500 calls per hour per API key)."""
+@dataclass(frozen=True)
+class _Target:
+    """What a request URL points at, for error messages."""
 
-    def __init__(self, retry_after: str | None = None):
-        self.retry_after = retry_after
-        if not retry_after:
-            wait = "Please try again later."
-        elif retry_after.isdigit():
-            wait = f"Retry after {retry_after} seconds."
-        else:  # Retry-After may also be an HTTP-date
-            wait = f"Retry after {retry_after}."
-        super().__init__(
-            f"Brewfather rate limit reached (500 calls per hour per API key). {wait}"
+    label: str  # "recipe", "hops inventory item"
+    item_id: str | None
+    finder: str  # the tool calls that give valid IDs
+    scope: str  # API key scope prefix: batches, recipes, inventory
+    sub: str | None = None  # readings, readings/last, brewtracker
+
+
+def _target(url: str) -> _Target:
+    path = urllib.parse.urlsplit(url).path.removeprefix("/v2/").strip("/")
+    parts = [urllib.parse.unquote(p) for p in path.split("/")]
+    if parts[0] == "inventory" and len(parts) > 1:
+        kind = parts[1]
+        return _Target(
+            f"{kind} inventory item",
+            parts[2] if len(parts) > 2 else None,
+            f'list_inventory(kind="{kind}", name=..., in_stock_only=false)',
+            "inventory",
         )
+    if parts[0] == "recipes":
+        return _Target(
+            "recipe", parts[1] if len(parts) > 1 else None,
+            "find_recipes(name=...) or list_recipes()", "recipes",
+        )
+    return _Target(
+        "batch", parts[1] if len(parts) > 1 else None,
+        "find_batches(name=...) or list_batches()", "batches",
+        "/".join(parts[2:]) or None,
+    )
+
+
+def _response_body(response: httpx.Response) -> object:
+    try:
+        return response.json()
+    except ValueError:
+        return response.text.strip()
+
+
+def _retry_after_text(retry_after: str | None) -> str:
+    if not retry_after:
+        return "wait a few minutes before the next call"
+    if retry_after.isdigit():
+        return f"wait {retry_after} seconds before the next call"
+    return f"wait until {retry_after} before the next call"  # Retry-After may be an HTTP-date
+
+
+def _not_found(target: _Target) -> Problem:
+    if target.sub == "readings/last" or target.sub == "readings":
+        return Problem(
+            ErrorCode.NOT_FOUND,
+            field="batch_id",
+            got=target.item_id,
+            expected="a batch that has at least one sensor reading",
+            fix=(
+                f"check the ID with {target.finder}; a batch without a connected "
+                "device has no readings"
+            ),
+        )
+    if target.sub == "brewtracker":
+        return Problem(
+            ErrorCode.NOT_FOUND,
+            field="batch_id",
+            got=target.item_id,
+            expected="a batch with a brew tracker",
+            fix=(
+                f"check the ID with {target.finder}; the brew tracker exists only after "
+                "brew day was started in the Brewfather app"
+            ),
+        )
+    return Problem(
+        ErrorCode.NOT_FOUND,
+        field=f"{target.label} ID",
+        got=target.item_id,
+        expected=f"the _id of an existing {target.label}",
+        fix=f"get a valid ID with {target.finder}, then retry",
+    )
+
+
+def http_error(response: httpx.Response) -> BrewfatherError:
+    """Describe an HTTP error answer of the Brewfather API."""
+    request = response.request
+    target = _target(str(request.url))
+    status = response.status_code
+    if status == 429:
+        return BrewfatherError(
+            Problem(
+                ErrorCode.RATE_LIMITED,
+                got=f"HTTP 429, Retry-After: {response.headers.get('Retry-After')}",
+                expected="at most 500 calls per hour per API key",
+                fix=_retry_after_text(response.headers.get("Retry-After")),
+            )
+        )
+    if status == 401:
+        return BrewfatherError(
+            Problem(
+                ErrorCode.AUTH_FAILED,
+                got="HTTP 401 Unauthorized",
+                expected="valid BREWFATHER_API_USER_ID and BREWFATHER_API_KEY",
+                fix="the caller cannot fix this; tell the user to check the API credentials of the MCP server",
+            )
+        )
+    if status == 403:
+        scope = f"{target.scope}.{'read' if request.method == 'GET' else 'write'}"
+        return BrewfatherError(
+            Problem(
+                ErrorCode.PERMISSION_DENIED,
+                got="HTTP 403 Forbidden",
+                expected=f"an API key with the {scope} scope",
+                fix=(
+                    f"the caller cannot fix this; tell the user to add the {scope} scope "
+                    "to the API key in the Brewfather settings"
+                ),
+            )
+        )
+    if status == 404:
+        return BrewfatherError(_not_found(target))
+    if status in (400, 422):
+        return BrewfatherError(
+            Problem(
+                ErrorCode.API_REJECTED,
+                field=f"{request.method} {urllib.parse.urlsplit(str(request.url)).path}",
+                got=_response_body(response),
+                expected="a request that the Brewfather API accepts",
+                fix=(
+                    "correct what the API message in 'got' names, then retry. The MCP "
+                    "checks did not catch this; tell the user so that a check can be added"
+                ),
+            )
+        )
+    return BrewfatherError(
+        Problem(
+            ErrorCode.API_ERROR,
+            got=f"HTTP {status}: {show_value(_response_body(response))}",
+            expected="a successful answer from the Brewfather API",
+            fix="retry in a minute; if it fails again, the Brewfather API may be down",
+        )
+    )
 
 
 def created_id(response: str) -> str | None:
@@ -119,16 +247,20 @@ class BrewfatherClient:
         api_key = os.getenv("BREWFATHER_API_KEY")
 
         if not user_id or not api_key:
-            raise ValueError(
-                "Missing Brewfather credentials in the environment variables: BREWFATHER_API_USER_ID or BREWFATHER_API_KEY"
+            raise BrewfatherError(
+                Problem(
+                    ErrorCode.AUTH_FAILED,
+                    got="missing credentials",
+                    expected="BREWFATHER_API_USER_ID and BREWFATHER_API_KEY in the server environment",
+                    fix="the caller cannot fix this; tell the user to set both variables for the MCP server",
+                )
             )
 
         return httpx.BasicAuth(user_id, api_key)
 
     def _check_response(self, response: httpx.Response) -> None:
-        if response.status_code == 429:
-            raise RateLimitError(response.headers.get("Retry-After"))
-        response.raise_for_status()
+        if response.is_error:
+            raise http_error(response)
 
     async def _make_request(self, url: str) -> str:
         async with httpx.AsyncClient(auth=self.auth) as client:
@@ -274,6 +406,17 @@ class BrewfatherClient:
         return await self._get_paginated_list(
             f"inventory/{category}", model_class, query_params
         )
+
+    async def get_inventory_detail(
+        self, category: InventoryCategory, id: str
+    ) -> FermentableDetail | HopDetail | MiscDetail | YeastDetail:
+        getter = {
+            InventoryCategory.FERMENTABLES: self.get_fermentable_detail,
+            InventoryCategory.HOPS: self.get_hop_detail,
+            InventoryCategory.MISCS: self.get_misc_detail,
+            InventoryCategory.YEASTS: self.get_yeast_detail,
+        }[category]
+        return await getter(id)
 
     # Batch endpoints
     async def get_batches_list(
