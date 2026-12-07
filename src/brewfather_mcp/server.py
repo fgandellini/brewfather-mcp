@@ -1021,9 +1021,16 @@ async def list_inventory(
     header, line = INVENTORY_LINES[category]
     lines = [line(i) for i in data.root if _name_matches(i, name)]
     if not lines:
-        which = "with negative stock" if negative_only else "in stock" if in_stock_only else ""
-        hint = " (set in_stock_only=false to include items with no stock)" if which == "in stock" else ""
-        return _join(f"No {category} found", which).replace(" | ", " ") + "." + hint + _truncation_note(data)
+        if negative_only:
+            message = f"No {category} found with negative stock."
+        elif in_stock_only:
+            message = (
+                f"No {category} found in stock. "
+                "(set in_stock_only=false to include items with no stock)"
+            )
+        else:
+            message = f"No {category} found."
+        return message + _truncation_note(data)
     return "\n".join([header, *lines]) + _truncation_note(data)
 
 

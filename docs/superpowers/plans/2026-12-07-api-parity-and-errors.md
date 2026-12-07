@@ -1,6 +1,6 @@
 # API parity, cross-consistency checks and error handling: plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Every tool error tells the caller (an LLM) what went wrong, where, and how to fix it, through one shared mechanism. Recipe writes are refused when an ingredient is not in the inventory. The parity gaps in `docs/api-coverage.md` are closed.
 
@@ -33,53 +33,53 @@
 
 ### Task 1: Error module (TDD)
 
-- [ ] Tests first in `tests/test_errors.py`: formatter output for one and for several problems; `got` with `None`, text and lists; decorator turns `BrewfatherError` into `ToolError`; decorator turns `RuntimeError` into `API_ERROR` and logs the traceback.
-- [ ] Implement `errors.py`. Full coverage.
-- [ ] Commit `feat: add shared error codes and formatter`.
+- [x] Tests first in `tests/test_errors.py`: formatter output for one and for several problems; `got` with `None`, text and lists; decorator turns `BrewfatherError` into `ToolError`; decorator turns `RuntimeError` into `API_ERROR` and logs the traceback.
+- [x] Implement `errors.py`. Full coverage.
+- [x] Commit `feat: add shared error codes and formatter`.
 
 ### Task 2: Map every failure path
 
-- [ ] `api.py`: status mapping (400/422 with body, 401, 403, 404 with ID and list tool, 429, 5xx), respx tests for each.
-- [ ] `validation.py`: structured problems, collect all, field paths. Update `tests/test_validation.py` to assert codes and fields, not message text.
-- [ ] `server.py`: `brewfather_tool` helper on every tool; remove every `try/except: logger.exception; raise`; replace every `return "Invalid request: ..."` with a raised `BrewfatherError`. `inventory_summary` keeps working when one kind fails, but it names the failed kind instead of showing it as empty.
-- [ ] Update the server tests to the new error results.
-- [ ] Commit `feat: return structured tool errors from every tool`.
+- [x] `api.py`: status mapping (400/422 with body, 401, 403, 404 with ID and list tool, 429, 5xx), respx tests for each.
+- [x] `validation.py`: structured problems, collect all, field paths. Update `tests/test_validation.py` to assert codes and fields, not message text.
+- [x] `server.py`: `brewfather_tool` helper on every tool; remove every `try/except: logger.exception; raise`; replace every `return "Invalid request: ..."` with a raised `BrewfatherError`. `inventory_summary` keeps working when one kind fails, but it names the failed kind instead of showing it as empty.
+- [x] Update the server tests to the new error results.
+- [x] Commit `feat: return structured tool errors from every tool`.
 
 ### Task 3: Make the convention hard to forget
 
-- [ ] `tests/test_contract.py`:
+- [x] `tests/test_contract.py`:
   - every registered tool name appears in `docs/api-coverage.md`;
   - every registered tool, called with a client mock whose every method raises, returns a tool error that starts with `ERROR <known code>` (arguments built from each tool's input schema);
   - every `ErrorCode` is in the "Error handling" section of `CLAUDE.md`, and a table test maps each code to one scenario that produces it (the test fails when a code has no scenario).
-- [ ] `CLAUDE.md`: "Error handling" section (format, codes, the wrapper rule, how to add a code) and "New tool checklist" (wrapper, error-path tests, coverage row, README).
-- [ ] Check by hand once: remove the wrapper from one tool and one row from the coverage file; the contract tests must fail. Restore.
-- [ ] Commit `test: add contract tests for tool errors and coverage`.
+- [x] `CLAUDE.md`: "Error handling" section (format, codes, the wrapper rule, how to add a code) and "New tool checklist" (wrapper, error-path tests, coverage row, README).
+- [x] Check by hand once: remove the wrapper from one tool and one row from the coverage file; the contract tests must fail. Restore.
+- [x] Commit `test: add contract tests for tool errors and coverage`.
 
 ### Task 4: Inventory link check (`consistency.py`)
 
-- [ ] `check_recipe_ingredients(client, fields) -> None`: for each ingredient list in `fields` (only the lists that are sent), read the inventory of that kind once (unfiltered) and refuse every ingredient whose `_id` is missing or unknown. One `INVENTORY_ITEM_NOT_FOUND` problem per bad ingredient, with field `hops[2]`, its name, and a fix that names `create_inventory_item(kind="hops", ...)` and `list_inventory(kind="hops", name="...")`. At most 4 list calls per write.
-- [ ] Call it from `create_recipe` and `update_recipe`, after field validation and before the write.
-- [ ] Tests with a mocked client: all valid; one missing `_id`; several bad ingredients in two lists (all named in one error); lists not sent are not read. Full coverage.
-- [ ] Commit `feat: refuse recipe ingredients that are not in the inventory`.
+- [x] `check_recipe_ingredients(client, fields) -> None`: for each ingredient list in `fields` (only the lists that are sent), read the inventory of that kind once (unfiltered) and refuse every ingredient whose `_id` is missing or unknown. One `INVENTORY_ITEM_NOT_FOUND` problem per bad ingredient, with field `hops[2]`, its name, and a fix that names `create_inventory_item(kind="hops", ...)` and `list_inventory(kind="hops", name="...")`. At most 4 list calls per write.
+- [x] Call it from `create_recipe` and `update_recipe`, after field validation and before the write.
+- [x] Tests with a mocked client: all valid; one missing `_id`; several bad ingredients in two lists (all named in one error); lists not sent are not read. Full coverage.
+- [x] Commit `feat: refuse recipe ingredients that are not in the inventory`.
 
 ### Task 5: Parity gaps
 
-1. [ ] `list_inventory`: add `negative_only` (`inventory_negative=true`); refuse it together with `in_stock_only` (`CONFLICT`).
-2. [ ] `find_batches` and `find_recipes`: add `order_by` and `order_by_direction`.
-3. [ ] `RECIPE_FIELDS`: add `img_url` (text).
-4. [ ] `get_misc_detail`: show all documented Misc fields.
-5. [ ] `list_inventory_categories`: add `miscs` (bug).
-6. [ ] Per-kind list tools (`list_fermentables`, `list_hops`, `list_yeasts`, `list_misc_items`): see decision D3.
-7. [ ] Undocumented inventory fields: see decision D4.
-- [ ] Update `docs/api-coverage.md` and `README.md` with each change. One commit per item.
+1. [x] `list_inventory`: add `negative_only` (`inventory_negative=true`); refuse it together with `in_stock_only` (`CONFLICT`).
+2. [x] `find_batches` and `find_recipes`: add `order_by` and `order_by_direction`.
+3. [x] `RECIPE_FIELDS`: add `img_url` (text).
+4. [x] `get_misc_detail`: show all documented Misc fields.
+5. [x] `list_inventory_categories`: add `miscs` (bug).
+6. [x] Per-kind list tools (`list_fermentables`, `list_hops`, `list_yeasts`, `list_misc_items`): see decision D3.
+7. [x] Undocumented inventory fields: see decision D4.
+- [x] Update `docs/api-coverage.md` and `README.md` with each change. One commit per item.
 
 ### Task 6: Validation and PR
 
-- [ ] `uv run pytest --cov`: `errors.py`, `consistency.py` and `validation.py` at 100%.
-- [ ] `uv run pywrangler deploy --dry-run` with Node 22.
-- [ ] `mcpt` over stdio: every read tool against the real account; bad calls (unknown field, value out of range, unknown recipe ID, recipe with an ingredient not in inventory). Copy the outputs.
-- [ ] Extend `scripts/live_check_writes.py`: refused recipe with a non-inventory ingredient (no write is sent), accepted recipe with an inventory ingredient (the scratch hop), plus new write paths. Run with `--yes` after approval. List the scratch items in the PR.
-- [ ] Open the PR with the coverage summary and 3-4 error examples.
+- [x] `uv run pytest --cov`: `errors.py`, `consistency.py` and `validation.py` at 100%.
+- [x] `uv run pywrangler deploy --dry-run` with Node 22.
+- [x] `mcpt` over stdio: every read tool against the real account; bad calls (unknown field, value out of range, unknown recipe ID, recipe with an ingredient not in inventory). Copy the outputs.
+- [x] Extend `scripts/live_check_writes.py`: refused recipe with a non-inventory ingredient (no write is sent), accepted recipe with an inventory ingredient (the scratch hop), plus new write paths. Run with `--yes` after approval. List the scratch items in the PR.
+- [x] Open the PR with the coverage summary and 3-4 error examples.
 
 ## Further cross-checks (proposed, not in the tasks above)
 
@@ -97,6 +97,15 @@ Each one needs your approval. API calls are per write.
 
 - **D1. Inventory link rule: strict.** Approved as specified. "Canary" has a hop "Citra" that is not in the inventory; the user will update the inventory.
 - **D2. Batch creation probe: done.** `POST /v2/batches` returned `404 Cannot POST /v2/batches`. Recorded in `docs/api-coverage.md`.
-- **D3. Per-kind list tools: open.** The user asked what the difference is. Both kinds of tool call the same API endpoint (the API has no generic inventory endpoint). `list_hops` and the other per-kind tools show only items in stock, with 5-6 lines per item that include kind-specific fields (alpha, type, use, supplier, attenuation). `list_inventory` shows one line per item (`ID | name | stock`) and has filters and ordering. Proposal: add the kind-specific fields to the `list_inventory` line, then remove the four per-kind tools.
+- **D3. Per-kind list tools: merged (approved).** The user asked what the difference is. Both kinds of tool call the same API endpoint (the API has no generic inventory endpoint). `list_hops` and the other per-kind tools show only items in stock, with 5-6 lines per item that include kind-specific fields (alpha, type, use, supplier, attenuation). `list_inventory` shows one line per item (`ID | name | stock`) and has filters and ordering. Done: `list_inventory` shows the kind-specific fields, `in_stock_only` defaults to true, and the four per-kind tools are removed.
 - **D4. Undocumented inventory fields: tested.** Stored, but the API stores any field (see `docs/api-coverage.md`). Add them to the allowlist for every kind whose Brewfather items return them. Dates are epoch milliseconds.
 - **D5. Cross-checks: C1-C5 approved.** Implement them in Task 4 after the inventory link check.
+
+## Outcome (2026-12-07)
+
+All tasks are done. Differences from the plan:
+
+- `mcpt` is not installed on the development machine. The stdio check used the MCP Python SDK stdio client with the same server command; it sees the same `isError` and text.
+- The stdio check found two model bugs (an inventory item without `type`, a batch recipe without water pH values). Both broke whole tool calls; the fields are optional now.
+- Check C3 was run on the ingredients of all 24 real recipes before it was enabled. Brewfather stores `""` for an unset `use`, so empty strings in ingredients are accepted.
+- C5 (FG above OG) has no live check: batches cannot be created, so there is no scratch batch.
