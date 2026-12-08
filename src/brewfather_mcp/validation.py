@@ -454,6 +454,7 @@ RECIPE_FIELDS: dict[str, object] = {
     "water": _OBJ,
     "notes": _STR,
     "tags": "list",
+    "searchTags": "text list",  # the tags that the app shows (checked 2026-12-08)
     "nutrition": _OBJ,
     "path": _STR,
 }
@@ -463,6 +464,10 @@ CALCULATED_RECIPE_FIELDS = {
     "fermentablesTotalAmount", "hopsTotalAmount", "og", "fg", "fgEstimated", "attenuation",
     "preBoilGravity", "postBoilGravity", "firstWortGravity", "color", "ibu", "buGuRatio",
     "rbRatio", "abv", "primingSugarEquiv", "data", "diastaticPower", "createdAt", "updatedAt",
+    "ogPlato", "extraGravity", "totalGravity", "yeastToleranceExceededBy", "fermentableIbu",
+    "avgWeightedHopstandTemp", "sumDryHopPerLiter", "sumAromaHopPerLiter", "styleAbv",
+    "styleOg", "styleFg", "styleColor", "styleIbu", "styleBuGu", "carbonationStyle",
+    "primaryTemp", "updatedBy",
 }
 
 # Optional top-level recipe fields (nullable in the docs); only these may be cleared with
@@ -601,6 +606,12 @@ def validate_recipe_payload(
                         expected=f"a value; only {', '.join(sorted(NULLABLE_RECIPE_FIELDS))} accept null",
                         fix="send an empty string to clear a text field, or leave the field out",
                     )
+                )
+            continue
+        if rule == "text list":
+            if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+                problems.append(
+                    Problem(ErrorCode.INVALID_FIELD, field=field, got=value, expected="a list of texts")
                 )
             continue
         if rule == "list":

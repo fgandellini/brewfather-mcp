@@ -1,6 +1,6 @@
 """Exercise the write tools against the real Brewfather account.
 
-Creates ONE scratch recipe and ONE scratch hop (names start with ZZ-MCP-SCRATCH) and
+Creates ONE scratch recipe (from the default template) and ONE scratch hop (names start with ZZ-MCP-SCRATCH) and
 touches nothing else. The server has no delete tools, so remove both items in the
 Brewfather app afterwards.
 
@@ -47,10 +47,21 @@ async def refused(label: str, call, code: str) -> None:
 
 
 def new_id(result: str) -> str:
-    match = re.search(r"with ID (\S+)\.$", result)
+    match = re.search(r"with ID (\S+)\.$", result, re.M)
     if not match:
         raise SystemExit(f"no ID in the tool result: {result!r}")
     return match.group(1)
+
+
+def _same_steps(a: object, b: object) -> bool:
+    """Brewfather fills empty defaults in steps (name "", rampTime null) on create."""
+    if not (isinstance(a, dict) and isinstance(b, dict)) or a.get("name") != b.get("name"):
+        return False
+    steps_a, steps_b = a.get("steps") or [], b.get("steps") or []
+    return len(steps_a) == len(steps_b) and all(
+        {k: v for k, v in x.items() if v not in ("", None)} == {k: v for k, v in y.items() if v not in ("", None)}
+        for x, y in zip(steps_a, steps_b)
+    )
 
 
 async def raw(path: str) -> dict:
@@ -114,10 +125,21 @@ async def main() -> int:
     )
 
     print("== Recipe ==")
-    recipe_id = new_id(
-        await server.create_recipe(name=name, fields={"type": "All Grain", "batchSize": 20.0})
+    created = await server.create_recipe(name=name, fields={"type": "All Grain", "batchSize": 20.0})
+    recipe_id = new_id(created)
+    print(f"  created recipe {recipe_id} from the default template")
+    print("  " + created.replace("\n", "\n  "))
+    template = await server.templates.find_template(
+        server.brewfather_client, server.templates.default_template_name()
     )
-    print(f"  created recipe {recipe_id}")
+    source = await raw(f"recipes/{template.id}")
+    copy = await raw(f"recipes/{recipe_id}")
+    for key in ("equipment", "water", "mash", "fermentation", "fgFormula", "defaults", "folderRefs"):
+        check(f"template {key} copied", copy.get(key) == source.get(key) or key in ("mash", "fermentation")
+              and _same_steps(copy.get(key), source.get(key)))
+    check("copy is not tagged template", "template" not in [t.lower() for t in copy.get("searchTags") or []],
+          copy.get("searchTags"))
+    check("caller batchSize wins over the template", copy.get("batchSize") == 20.0, copy.get("batchSize"))
     await server.update_recipe(
         recipe_id=recipe_id,
         fields={"notes": "scratch recipe created by live_check_writes.py", "batchSize": 23.0},

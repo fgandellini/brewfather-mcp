@@ -49,6 +49,8 @@ class Recipe(BaseModel):
     type: RecipeType | None = Field(alias="type", default=None)
     equipment: EquipmentProfile | None = None
     style: RecipeStyle | None = None
+    # The tags of the app (the API field `tags` is not shown in the app)
+    search_tags: list[str] | None = Field(alias="searchTags", default=None)
     og: float | None = None
     fg: float | None = None
     ibu: float | None = None
@@ -95,7 +97,6 @@ class RecipeDetail(Recipe, ApiData):
     tags: list[str] | None = None
     public: bool | None = None
     hidden: bool = Field(default=False)
-    search_tags: list[str] = Field(alias="searchTags", default_factory=list)
     version: str | None = Field(alias="_version", default=None)
     created: Timestamp | None = Field(alias="_created", default=None)
     timestamp: Timestamp | None = Field(alias="_timestamp", default=None)

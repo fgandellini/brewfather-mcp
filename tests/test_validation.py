@@ -438,3 +438,12 @@ def test_ingredient_kind_specific_enums():
     found = [(p.code, p.field) for p in ingredient_problems("yeasts", [yeast])]
     found += [(p.code, p.field) for p in ingredient_problems("miscs", [misc])]
     assert found == [(E.INVALID_FIELD, "yeasts[0].form"), (E.INVALID_FIELD, "miscs[0].use")]
+
+
+def test_recipe_search_tags_are_texts():
+    data = {"searchTags": ["IPA", "house"]}
+    assert validate_recipe_payload(data, creating=False) == data
+    for bad in ("IPA", ["IPA", 3], [{"name": "IPA"}]):
+        assert problems_of(validate_recipe_payload, {"searchTags": bad}, creating=False) == [
+            (E.INVALID_FIELD, "searchTags")
+        ]

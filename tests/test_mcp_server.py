@@ -705,7 +705,7 @@ class TestBrewfatherMCP:
     async def test_create_recipe(self, mock_brewfather_client):
         mock_brewfather_client.create_recipe.return_value = '{"id": "r1"}'
         with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
-            result = await create_recipe(name="Test", fields={"batchSize": 20.0})
+            result = await create_recipe(name="Test", fields={"batchSize": 20.0}, template=None)
             mock_brewfather_client.create_recipe.assert_called_once_with(
                 {"name": "Test", "batchSize": 20.0}
             )
@@ -722,7 +722,7 @@ class TestBrewfatherMCP:
     )
     async def test_create_recipe_invalid(self, mock_brewfather_client, kwargs, codes):
         with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
-            result = await tool_error(create_recipe(**kwargs))
+            result = await tool_error(create_recipe(**kwargs, template=None))
             mock_brewfather_client.create_recipe.assert_not_called()
             assert error_codes(result) == codes
 
@@ -803,7 +803,7 @@ class TestBrewfatherMCP:
     async def test_create_tools_report_unparseable_response(self, mock_brewfather_client):
         mock_brewfather_client.create_recipe.return_value = "Created"
         with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
-            result = await create_recipe(name="Test")
+            result = await create_recipe(name="Test", template=None)
             assert "Created recipe 'Test'" in result and "Response: Created" in result
 
 
