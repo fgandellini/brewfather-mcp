@@ -86,13 +86,13 @@ def _format_equipment(equipment: EquipmentProfile | None) -> str:
     if equipment is None:
         return "Name: N/A\n"
     values = equipment.model_dump(by_alias=True)
-    text = f"Name: {equipment.name}\n"
+    text = f"Name: {equipment.name or 'N/A'}\n"
     for label, key, unit in EQUIPMENT_LINES:
         value = values.get(key)
         if value is None:
             continue
         if isinstance(value, float):
-            value = round(value, 2)
+            value = int(value) if value.is_integer() else round(value, 2)
         text += f"{label}: {value}{' ' + unit if unit and unit != '%' else unit}\n"
     return text
 
@@ -136,10 +136,10 @@ Tags: {', '.join(recipe.tags) if recipe.tags else 'None'}
 
 Style Information:
 -----------------
-Name: {recipe.style.name if recipe.style else 'N/A'}
-Category: {recipe.style.category if recipe.style and hasattr(recipe.style, 'category') else 'N/A'}
-Type: {recipe.style.type if recipe.style and hasattr(recipe.style, 'type') else 'N/A'}
-Style Guide: {recipe.style.style_guide if recipe.style and hasattr(recipe.style, 'style_guide') else 'N/A'}
+Name: {(recipe.style and recipe.style.name) or 'N/A'}
+Category: {(recipe.style and recipe.style.category) or 'N/A'}
+Type: {(recipe.style and recipe.style.type) or 'N/A'}
+Style Guide: {(recipe.style and recipe.style.style_guide) or 'N/A'}
 Conformity: {'Yes' if recipe.style_conformity else 'No'}
 
 Specifications:

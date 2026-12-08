@@ -974,6 +974,18 @@ async def test_misc_detail_shows_every_api_field(mock_brewfather_client, rome_zo
 
 
 @pytest.mark.asyncio
+async def test_batch_detail_compares_mash_ph_with_water_target(mock_brewfather_client):
+    batch = mock_brewfather_client.get_batch_detail.return_value
+    batch.measured_mash_ph = 5.4
+    batch.recipe.water.mash_ph = 5.3
+    with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
+        assert "- Mash pH: 5.4 (+0.10)\n" in await read_batch_detail("b")
+    batch.recipe.water = None
+    with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
+        assert "- Mash pH: 5.4\n" in await read_batch_detail("b")
+
+
+@pytest.mark.asyncio
 async def test_recipe_and_batch_detail_end_with_every_api_field(mock_brewfather_client):
     mock_brewfather_client.get_recipe_detail.return_value.api_data = {"zzRecipeOnly": 1}
     mock_brewfather_client.get_batch_detail.return_value.api_data = {"zzBatchOnly": 2}

@@ -249,7 +249,7 @@ def _format_recipe_summary(item) -> str:
     return f"""ID: {item.id}
 Name: {item.name}
 Author: {item.author or 'N/A'}
-Style: {item.style.name if item.style else 'N/A'}
+Style: {(item.style and item.style.name) or 'N/A'}
 Type: {item.type or 'N/A'}
 {_format_recipe_stats(item)}"""
 
@@ -457,7 +457,7 @@ Tags: {', '.join(item.tags) if item.tags else 'None'}
     brew_measurements = []
     if item.measured_mash_ph:
         # Mash pH target is typically from water profile
-        target_ph = getattr(item.recipe, 'mash', {}).get('ph') if item.recipe else None
+        target_ph = item.recipe.water.mash_ph if item.recipe and item.recipe.water else None
         if target_ph:
             delta = item.measured_mash_ph - target_ph
             brew_measurements.append(f"Mash pH: {item.measured_mash_ph} ({delta:+.2f})")

@@ -2,7 +2,7 @@ from typing import Any, Dict
 from pydantic import BaseModel, Field, RootModel, field_validator
 from enum import StrEnum
 
-from .base import ApiData, BoilStep, EquipmentProfile, EquipmentProfileDetail, FermentationSchedule, FgFormula, IbuFormula, MashSchedule, Timestamp, WaterSettings
+from .base import ApiData, BoilStep, EquipmentProfile, FermentationSchedule, FgFormula, IbuFormula, MashSchedule, Timestamp, WaterSettings
 from .fermentable import RecipeFermentable
 from .hop import RecipeHop
 from .misc import RecipeMisc
@@ -15,27 +15,31 @@ class RecipeType(StrEnum):
 
 
 class RecipeStyle(BaseModel):
-    """Style information for a recipe"""
-    name: str
-
-class RecipeStyleDetail(RecipeStyle):
-    category: str
-    type: str
-    ibu_min: float = Field(alias="ibuMin")
-    ibu_max: float = Field(alias="ibuMax")
-    abv_min: float = Field(alias="abvMin")
-    abv_max: float = Field(alias="abvMax")
-    og_min: float = Field(alias="ogMin")
-    og_max: float = Field(alias="ogMax")
-    fg_min: float = Field(alias="fgMin")
-    fg_max: float = Field(alias="fgMax")
-    color_min: float = Field(alias="colorMin")
-    color_max: float = Field(alias="colorMax")
+    """Style copied into a recipe. Every field is optional: a missing one must not
+    drop the others. Fields not declared here are kept too (model_extra)."""
+    name: str | None = None
+    category: str | None = None
+    type: str | None = None
+    ibu_min: float | None = Field(alias="ibuMin", default=None)
+    ibu_max: float | None = Field(alias="ibuMax", default=None)
+    abv_min: float | None = Field(alias="abvMin", default=None)
+    abv_max: float | None = Field(alias="abvMax", default=None)
+    og_min: float | None = Field(alias="ogMin", default=None)
+    og_max: float | None = Field(alias="ogMax", default=None)
+    fg_min: float | None = Field(alias="fgMin", default=None)
+    fg_max: float | None = Field(alias="fgMax", default=None)
+    color_min: float | None = Field(alias="colorMin", default=None)
+    color_max: float | None = Field(alias="colorMax", default=None)
     style_guide: str | None = Field(alias="styleGuide", default=None)
     notes: str | None = None
     profile: str | None = None
     ingredients: str | None = None
     examples: str | None = None
+
+    model_config = {
+        "populate_by_name": True,
+        "extra": "allow",
+    }
 
 class Recipe(BaseModel):
     """Base recipe model with fields from list view"""
@@ -71,7 +75,7 @@ class RecipeDetail(Recipe, ApiData):
     attenuation: float | None = None
 
     # Recipe components
-    style: RecipeStyle | RecipeStyleDetail | None = None
+    style: RecipeStyle | None = None
     fermentables: list[RecipeFermentable] = Field(default_factory=list)
     hops: list[RecipeHop] = Field(default_factory=list)
     yeasts: list[RecipeYeast] = Field(default_factory=list)
@@ -79,7 +83,7 @@ class RecipeDetail(Recipe, ApiData):
     mash: MashSchedule | None = None
     water: WaterSettings | None = None
     fermentation: FermentationSchedule | None = None
-    equipment: EquipmentProfile | EquipmentProfileDetail | None = None
+    equipment: EquipmentProfile | None = None
     
     # Process details
     boil_steps: list[BoilStep] = Field(alias="boilSteps", default_factory=list)

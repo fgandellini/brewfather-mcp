@@ -84,6 +84,7 @@ def test_equipment_shows_main_values_with_units():
         assert line in text
     assert "Fermenter Loss" not in text  # missing values are left out
     assert _format_equipment(None) == "Name: N/A\n"
+    assert _format_equipment(EquipmentProfile()) == "Name: N/A\n"
 
 
 def hop(**fields):

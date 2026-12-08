@@ -156,6 +156,7 @@ The server exposes these main tool categories:
 
 - All API methods are async and use httpx
 - Pydantic models validate all API responses
+- Make model fields optional unless the API always sends them, and do not type a field as a union of a short and a detail model (`Style | StyleDetail`). When the detail model fails, pydantic uses the short one without an error and drops every other field. This hid all equipment values except the name
 - MCP tools provide formatted string outputs for Claude consumption
 - Detail tools show every field the API returns: the client keeps the whole response in `api_data` (`ApiData` in `types/base.py`), and the tool output ends with `format_api_data(item.api_data)`. A readable summary can come first, but it never replaces the full fields
 - Errors follow the "Error handling" section below

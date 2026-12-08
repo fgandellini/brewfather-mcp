@@ -1044,9 +1044,25 @@ async def test_detail_keeps_the_whole_api_response(client: BrewfatherClient, res
     assert hop.api_data == body
 
 
-def test_equipment_keeps_undeclared_fields():
+def test_partial_equipment_and_style_keep_every_field():
+    """A profile or style without some fields once lost everything but its name:
+    the field was a union with a strict detail model, and pydantic fell back to the
+    name-only model without an error."""
     recipe = RecipeDetail.model_validate({
         "_id": "r1", "name": "R", "type": "All Grain",
-        "equipment": {"name": "G30", "boilSize": 17.58, "mashTunLoss": 0},
+        "equipment": {"name": "G30", "boilSize": 17.58, "mashTunLoss": 0},  # no spargeTemperature etc.
+        "style": {"name": "American IPA", "category": "IPA", "ibuMin": 40, "zzStyleField": "x"},
     })
-    assert recipe.equipment.model_dump(by_alias=True)["boilSize"] == 17.58
+    assert recipe.equipment.boil_size == 17.58
+    assert recipe.equipment.sparge_temperature is None
+    assert recipe.equipment.model_dump(by_alias=True)["mashTunLoss"] == 0  # undeclared, kept
+    assert (recipe.style.category, recipe.style.ibu_min, recipe.style.ibu_max) == ("IPA", 40, None)
+    assert recipe.style.model_extra == {"zzStyleField": "x"}
+
+
+def test_equipment_and_style_without_a_name():
+    recipe = RecipeDetail.model_validate({
+        "_id": "r1", "name": "R", "type": "All Grain", "equipment": {"boilTime": 60}, "style": {},
+    })
+    assert recipe.equipment.name is None and recipe.equipment.boil_time == 60
+    assert recipe.style.name is None
