@@ -156,7 +156,9 @@ The server exposes these main tool categories:
 
 - All API methods are async and use httpx
 - Pydantic models validate all API responses
+- Make model fields optional unless the API always sends them, and do not type a field as a union of a short and a detail model (`Style | StyleDetail`). When the detail model fails, pydantic uses the short one without an error and drops every other field. This hid all equipment values except the name
 - MCP tools provide formatted string outputs for Claude consumption
+- Detail tools show every field the API returns: the client keeps the whole response in `api_data` (`ApiData` in `types/base.py`), and the tool output ends with `format_api_data(item.api_data)`. A readable summary can come first, but it never replaces the full fields
 - Errors follow the "Error handling" section below
 - Consistent URL building pattern using `_build_url()` method
 - The API sends times as UTC epochs. Format them only with the helpers in `utils.py`: `format_time()` adds the zone name (`2026-07-19 21:18:49 CEST`), `format_day()` gives a day, and `format_day_or_time()` is for day fields (brew, fermentation, bottling, best before). Brewfather stores a picked day as local midnight, so a midnight value shows as a day only. Never use `datetime.fromtimestamp()` without a zone: the output then depends on the machine (UTC on the Worker)

@@ -155,6 +155,11 @@ def mock_brewfather_client(mocker):
         rev="abc123",
     )
 
+    # Detail tools show the whole API response, which the client keeps in api_data
+    fermentable.api_data = {"name": "Test Malt", "supplier": "Test Supplier", "origin": "Test Country"}
+    hop.api_data = {"name": "Test Hop", "type": "Pellet", "origin": "US"}
+    yeast.api_data = {"name": "Test Yeast", "laboratory": "Test Lab", "flocculation": "Medium"}
+
     fermentables_list = MagicMock(spec=FermentableList)
     fermentables_list.root = [fermentable]
     client.get_fermentables_list.return_value = fermentables_list
@@ -283,6 +288,7 @@ def mock_brewfather_client(mocker):
     misc_item.type = "Fining"
     misc_item.inventory = 10.0
     misc_item.notes = "Test notes for misc"
+    misc_item.api_data = {"name": "Test Misc Item", "notes": "Test notes for misc"}
     miscs_list = MagicMock(spec=MiscList)
     miscs_list.root = [misc_item]
     client.get_miscs_list.return_value = miscs_list
@@ -452,8 +458,8 @@ class TestBrewfatherMCP:
         with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
             result = await read_misc_detail("test-misc-id")
             mock_brewfather_client.get_misc_detail.assert_called_once_with("test-misc-id")
-            assert "Name: Test Misc Item" in result
-            assert "Notes: Test notes for misc" in result
+            assert "name: Test Misc Item" in result
+            assert "notes: Test notes for misc" in result
 
     # --- Inventory Update Tool Tests ---
     # --- set_inventory ---
@@ -861,10 +867,13 @@ async def test_readings_show_local_times(mock_brewfather_client, rome_zone):
         battery=None, rssi=None, ph=None, pressure=None,
     )
     reading.name = "iSpindel"
+    reading.api_data = {"time": STATUS_CHANGE_MS, "zzDeviceField": "x"}
     mock_brewfather_client.get_batch_last_reading.return_value = reading
     mock_brewfather_client.get_batch_readings.return_value = MagicMock(root=[reading])
     with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
-        assert "Reading Time: 2026-07-19 21:18:49 CEST" in await get_batch_last_reading("b")
+        last = await get_batch_last_reading("b")
+        assert "Reading Time: 2026-07-19 21:18:49 CEST" in last
+        assert "zzDeviceField: x" in last
         assert "2026-07-19 21:18 CEST |" in await get_batch_readings_summary("b")
         assert "2026-07-19 21:18 CEST |" in await get_batch_readings_curve("b")
 
@@ -951,15 +960,35 @@ async def test_readings_summary_limit(mock_brewfather_client):
 
 
 @pytest.mark.asyncio
-async def test_misc_detail_shows_all_documented_fields(mock_brewfather_client):
+async def test_misc_detail_shows_every_api_field(mock_brewfather_client, rome_zone):
     misc = mock_brewfather_client.get_misc_detail.return_value
-    misc.configure_mock(
-        use="Mash", use_for="pH", time=10, time_is_days=False, unit="g",
-        amount_per_l=0.5, concentration=None, water_adjustment=True, user_notes="",
-        substitutes="", best_before_date="2027-03-31", manufacturing_date=None, hidden=False,
-    )
+    misc.api_data = {
+        "name": "Test Misc Item", "use": "Mash", "time": 10, "timeIsDays": False,
+        "concentration": None, "bestBeforeDate": ROME_DAY_MS, "zzFieldNoModelDeclares": "kept",
+    }
     with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
         result = await read_misc_detail("m1")
-    for line in ("Use: Mash", "Time: 10 min", "Inventory: 10.0 g", "Amount Per Liter: 0.5",
-                 "Concentration: N/A", "Best Before Date: 2027-03-31"):
+    for line in ("use: Mash", "time: 10\n", "timeIsDays: false", "concentration: null",
+                 f"bestBeforeDate: {ROME_DAY_MS} (2026-10-24)", "zzFieldNoModelDeclares: kept"):
         assert line in result
+
+
+@pytest.mark.asyncio
+async def test_batch_detail_compares_mash_ph_with_water_target(mock_brewfather_client):
+    batch = mock_brewfather_client.get_batch_detail.return_value
+    batch.measured_mash_ph = 5.4
+    batch.recipe.water.mash_ph = 5.3
+    with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
+        assert "- Mash pH: 5.4 (+0.10)\n" in await read_batch_detail("b")
+    batch.recipe.water = None
+    with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
+        assert "- Mash pH: 5.4\n" in await read_batch_detail("b")
+
+
+@pytest.mark.asyncio
+async def test_recipe_and_batch_detail_end_with_every_api_field(mock_brewfather_client):
+    mock_brewfather_client.get_recipe_detail.return_value.api_data = {"zzRecipeOnly": 1}
+    mock_brewfather_client.get_batch_detail.return_value.api_data = {"zzBatchOnly": 2}
+    with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
+        assert "ALL API FIELDS\n--------------\nzzRecipeOnly: 1\n" in await read_recipe_detail("r")
+        assert "ALL API FIELDS\n--------------\nzzBatchOnly: 2\n" in await read_batch_detail("b")

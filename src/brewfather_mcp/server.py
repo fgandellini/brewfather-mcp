@@ -30,7 +30,7 @@ from brewfather_mcp.types.hop import HopUse, HopForm, HopUsage
 from brewfather_mcp.types.misc import MiscUse, MiscType
 from brewfather_mcp.types.fermentable import FermentableType, FermentableGrainGroup
 from brewfather_mcp.types.base import MashStepType, FermentationStepType
-from brewfather_mcp.formatter import format_recipe_details
+from brewfather_mcp.formatter import format_api_data, format_recipe_details
 from brewfather_mcp.readings import downsample_readings, parse_day
 from brewfather_mcp.utils import format_day, format_day_or_time, format_time
 from brewfather_mcp.consistency import (
@@ -110,6 +110,12 @@ async def styles_based_inventory_prompt() -> list[Message]:
     return [assistant, Message(content, role=role)]
 
 
+FULL_DATA_NOTE = (
+    "The output ends with every field of the API response (ALL API FIELDS), also the fields "
+    "that the summary does not show."
+)
+
+
 @brewfather_tool(
     name="list_inventory_categories",
     description="Lists the inventory categories and the kind value that the inventory tools take.",
@@ -124,130 +130,37 @@ yeasts | yeasts and other cultures | the item's unit
 
 @brewfather_tool(
     name="get_fermentable_detail",
-    description="Detailed information of the fermentable item.",
+    description="Detailed information of the fermentable item. " + FULL_DATA_NOTE,
 )
 async def read_fermentable_detail(identifier: str) -> str:
     logger.info("received request")
 
     item = await brewfather_client.get_fermentable_detail(identifier)
-
-    formatted_response = f"""Name: {item.name}
-Type: {item.type}
-Supplier: {item.supplier}
-Inventory: {item.inventory}
-Origin: {item.origin}
-Grain Category: {item.grain_category}
-Potential: {item.potential}
-Potential Percentage: {item.potential_percentage}
-Color: {item.color}
-Moisture: {item.moisture}
-Protein: {item.protein}
-Diastatic Power: {item.diastatic_power}
-Friability: {item.friability}
-Not Fermentable: {item.not_fermentable}
-Max In Batch: {item.max_in_batch}
-Coarse Fine Diff: {item.coarse_fine_diff}
-Percent Extract Fine-Ground Dry Basis (FGDB): {item.fgdb}
-Hidden: {item.hidden}
-Notes: {item.notes}
-User Notes: {item.user_notes}
-Used In: {item.used_in}
-Substitutes: {item.substitutes}
-Cost Per Amount: {item.cost_per_amount}
-Best Before Date: {item.best_before_date}
-Manufacturing Date: {item.manufacturing_date}
-Free Amino Nitrogen (FAN): {item.fan}
-Percent Coarse-Ground Dry Basic (CGDB): {item.cgdb}
-Acid: {item.acid}
-ID: {item.id}
-"""
-
-    return formatted_response
+    return f"Fermentable: {item.name} (ID {item.id})\n\n" + format_api_data(item.api_data)
 
 
 
 @brewfather_tool(
     name="get_hop_detail",
-    description="Detailed information about a specific hop including origin, characteristics, oil composition, and storage details.",
+    description="Detailed information about a specific hop including origin, characteristics, oil composition, and storage details. " + FULL_DATA_NOTE,
 )
 async def read_hops_detail(identifier: str) -> str:
     logger.info("received request")
 
     item = await brewfather_client.get_hop_detail(identifier)
-
-    formatted = f"""Name: {item.name}
-Type: {item.type}
-Origin: {item.origin}
-Use: {item.use}
-Usage: {item.usage}
-Alpha Acid (% A.A): {item.alpha}
-Beta: {item.beta}
-Inventory: {item.inventory}
-Time: {item.time}
-IBU: {item.ibu}
-Oil: {item.oil}
-Myrcene: {item.myrcene}
-Caryophyllene: {item.caryophyllene}
-Humulene: {item.humulene}
-Cohumulone: {item.cohumulone}
-Farnesene: {item.farnesene}
-HSI: {item.hsi}
-Year: {item.year}
-Temp: {item.temp}
-Amount: {item.amount}
-Substitutes: {item.substitutes}
-Used In: {item.used_in}
-Notes: {item.notes}
-User Notes: {item.user_notes}
-Hidden: {item.hidden}
-Best Before Date: {item.best_before_date}
-Manufacturing Date: {item.manufacturing_date}
-Version: {item.version}
-ID: {item.id}
-"""
-    return formatted
+    return f"Hop: {item.name} (ID {item.id})\n\n" + format_api_data(item.api_data)
 
 
 
 @brewfather_tool(
     name="get_yeast_detail",
-    description="Detailed information about a specific yeast including manufacturer, specifications, temperature range, and storage details.",
+    description="Detailed information about a specific yeast including manufacturer, specifications, temperature range, and storage details. " + FULL_DATA_NOTE,
 )
 async def read_yeasts_detail(identifier: str) -> str:
     logger.info("received request")
 
     item = await brewfather_client.get_yeast_detail(identifier)
-
-    formatted = f"""Name: {item.name}
-Type: {item.type}
-Form: {item.form}
-Laboratory: {item.laboratory}
-Product ID: {item.product_id}
-Inventory: {item.inventory}
-Amount: {item.amount}
-Unit: {item.unit}
-Attenuation: {item.attenuation}
-Min Attenuation: {item.min_attenuation}
-Max Attenuation: {item.max_attenuation}
-Flocculation: {item.flocculation}
-Min Temp: {item.min_temp}
-Max Temp: {item.max_temp}
-Max ABV: {item.max_abv}
-Cells Per Package: {item.cells_per_pkg}
-Age Rate: {item.age_rate}
-Ferments All: {item.ferments_all}
-Description: {item.description}
-User Notes: {item.user_notes}
-Hidden: {item.hidden}
-Best Before Date: {item.best_before_date}
-Manufacturing Date: {item.manufacturing_date}
-Timestamp: {item.timestamp.seconds if item.timestamp else 'N/A'}
-Created: {item.created.seconds if item.created else 'N/A'}
-Version: {item.version}
-ID: {item.id}
-Rev: {item.rev}
-"""
-    return formatted
+    return f"Yeast: {item.name} (ID {item.id})\n\n" + format_api_data(item.api_data)
 
 
 
@@ -336,7 +249,7 @@ def _format_recipe_summary(item) -> str:
     return f"""ID: {item.id}
 Name: {item.name}
 Author: {item.author or 'N/A'}
-Style: {item.style.name if item.style else 'N/A'}
+Style: {(item.style and item.style.name) or 'N/A'}
 Type: {item.type or 'N/A'}
 {_format_recipe_stats(item)}"""
 
@@ -478,7 +391,7 @@ async def find_batches(
 
 @brewfather_tool(
     name="get_batch_detail",
-    description="Get detailed information for a specific batch. " + DATES_NOTE,
+    description="Get detailed information for a specific batch. " + DATES_NOTE + " " + FULL_DATA_NOTE,
 )
 async def read_batch_detail(batch_id: str) -> str:
     logger.info(f"received request for batch detail: {batch_id}")
@@ -544,7 +457,7 @@ Tags: {', '.join(item.tags) if item.tags else 'None'}
     brew_measurements = []
     if item.measured_mash_ph:
         # Mash pH target is typically from water profile
-        target_ph = getattr(item.recipe, 'mash', {}).get('ph') if item.recipe else None
+        target_ph = item.recipe.water.mash_ph if item.recipe and item.recipe.water else None
         if target_ph:
             delta = item.measured_mash_ph - target_ph
             brew_measurements.append(f"Mash pH: {item.measured_mash_ph} ({delta:+.2f})")
@@ -704,7 +617,7 @@ Tags: {', '.join(item.tags) if item.tags else 'None'}
     # Add batch metadata
     formatted_response += "\n\nBatch Metadata:\n--------------\n"
     formatted_response += f"Batch ID: {item.id}\n"
-    
+    formatted_response += "\n" + format_api_data(item.api_data)
     return formatted_response
 
 
@@ -853,40 +766,22 @@ async def update_recipe(recipe_id: str, fields: dict) -> str:
 
 @brewfather_tool(
     name="get_recipe_detail",
-    description="Get detailed information for a specific recipe including ingredients, process details and specifications.",
+    description="Get detailed information for a specific recipe including ingredients, equipment, process details and specifications. " + FULL_DATA_NOTE,
 )
 async def read_recipe_detail(recipe_id: str) -> str:
     logger.info(f"received request for recipe detail: {recipe_id}")
     item = await brewfather_client.get_recipe_detail(recipe_id)
-    return format_recipe_details(item)
+    return format_recipe_details(item) + "\n" + format_api_data(item.api_data)
 
 
 @brewfather_tool(
     name="get_misc_detail",
-    description="Get detailed information for a specific miscellaneous inventory item. " + DATES_NOTE,
+    description="Get detailed information for a specific miscellaneous inventory item. " + DATES_NOTE + " " + FULL_DATA_NOTE,
 )
 async def read_misc_detail(item_id: str) -> str:
     logger.info(f"received request for miscellaneous item detail: {item_id}")
     item = await brewfather_client.get_misc_detail(item_id)
-    time_unit = "days" if item.time_is_days else "min"
-    return f"""ID: {item.id}
-Name: {item.name}
-Type: {item.type or 'N/A'}
-Use: {item.use or 'N/A'}
-Use For: {item.use_for or 'N/A'}
-Time: {f'{item.time} {time_unit}' if item.time is not None else 'N/A'}
-Inventory: {item.inventory} {item.unit or 'units'}
-Unit: {item.unit or 'N/A'}
-Amount Per Liter: {item.amount_per_l if item.amount_per_l is not None else 'N/A'}
-Concentration: {item.concentration if item.concentration is not None else 'N/A'}
-Water Adjustment: {item.water_adjustment}
-Notes: {item.notes or 'N/A'}
-User Notes: {item.user_notes or 'N/A'}
-Substitutes: {item.substitutes or 'N/A'}
-Best Before Date: {item.best_before_date or 'N/A'}
-Manufacturing Date: {item.manufacturing_date or 'N/A'}
-Hidden: {item.hidden}
-"""
+    return f"Misc: {item.name} (ID {item.id})\n\n" + format_api_data(item.api_data)
 
 
 # Inventory Update Tools
@@ -1133,7 +1028,7 @@ async def update_inventory_item(kind: str, item_id: str, fields: dict) -> str:
 # Brewtracker endpoints - Enhanced brewing information
 @brewfather_tool(
     name="get_batch_brewtracker",
-    description="Get detailed brewing process guidance and timeline for a batch",
+    description="Get detailed brewing process guidance and timeline for a batch. " + FULL_DATA_NOTE,
 )
 async def get_batch_brewtracker(batch_id: str) -> str:
     """Get brewtracker status with step-by-step brewing guidance"""
@@ -1141,7 +1036,8 @@ async def get_batch_brewtracker(batch_id: str) -> str:
     
     # Handle case where no brewtracker data exists
     if not tracker.name or not tracker.stages:
-        return f"No brewtracker data available for batch {batch_id}. This batch may not have brewing process tracking enabled."
+        text = f"No brewtracker data available for batch {batch_id}. This batch may not have brewing process tracking enabled.\n"
+        return text + ("\n" + format_api_data(tracker.api_data) if tracker.api_data else "")
     
     formatted_response = f"""BREWING PROCESS TRACKER: {tracker.name}
 {'='*60}
@@ -1177,14 +1073,14 @@ Completed: {'Yes' if tracker.completed else 'No'} | Notifications: {'On' if trac
             formatted_response += "\n"
         
         formatted_response += "\n"
-    
-    return formatted_response
+
+    return formatted_response + format_api_data(tracker.api_data)
 
 
 
 @brewfather_tool(
     name="get_batch_last_reading",
-    description="Get the most recent sensor reading from brewing devices for a batch",
+    description="Get the most recent sensor reading from brewing devices for a batch. " + FULL_DATA_NOTE,
 )
 async def get_batch_last_reading(batch_id: str) -> str:
     """Get last sensor reading with current brewing status"""
@@ -1224,8 +1120,8 @@ MEASUREMENTS:
         
     if reading.pressure is not None:
         formatted_response += f"\n⚡  Pressure: {reading.pressure}"
-    
-    return formatted_response
+
+    return formatted_response + "\n\n" + format_api_data(reading.api_data)
 
 
 

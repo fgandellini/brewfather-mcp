@@ -9,7 +9,7 @@ from .misc import BatchMisc
 from .recipe import RecipeDetail
 from .yeast import BatchYeast
 
-from .base import BoilStep, CarbonationType, Timestamp, VersionedModel
+from .base import ApiData, BoilStep, CarbonationType, Timestamp, VersionedModel
 from .inventory import InventoryItem
 
 class BatchMeasurement(BaseModel):
@@ -50,7 +50,7 @@ class Batch(BaseModel):
     estimated_fg: Optional[float] = Field(alias="estimatedFg", default=None)
     estimated_ibu: Optional[float] = Field(alias="estimatedIbu", default=None)
 
-class BatchDetail(Batch, VersionedModel):
+class BatchDetail(Batch, VersionedModel, ApiData):
     """Represents a batch with fields from Brewfather API."""
     recipe_id: Optional[str] = Field(alias="recipeId", default=None)
     measurements: List[BatchMeasurement] = Field(default_factory=list)

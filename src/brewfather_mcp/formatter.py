@@ -1,7 +1,112 @@
 """Shared recipe formatting utilities."""
 
+import json
+
 from brewfather_mcp.types import RecipeDetail
-from brewfather_mcp.utils import format_day, format_time
+from brewfather_mcp.types.base import EquipmentProfile
+from brewfather_mcp.utils import format_day, format_day_or_time, format_time
+
+# Fields that hold a time as epoch milliseconds. Fields named *Date hold a day.
+# The key decides, not the size of the number: yeast cell counts are as large.
+TIME_FIELDS = {"_timestamp_ms", "actualTime", "notifyTime", "time", "timestamp"}
+
+# (label, key, unit) of the equipment values shown in the recipe summary
+EQUIPMENT_LINES = [
+    ("Batch Size", "batchSize", "L"),
+    ("Fermenter Volume", "fermenterVolume", "L"),
+    ("Boil Size", "boilSize", "L"),
+    ("Post-Boil Kettle Volume", "postBoilKettleVol", "L"),
+    ("Bottling Volume", "bottlingVolume", "L"),
+    ("Boil Time", "boilTime", "min"),
+    ("Boil-Off", "boilOffPerHr", "L/h"),
+    ("Mash Tun Dead Space", "mashTunDeadSpace", "L"),
+    ("Mash Tun Loss", "mashTunLoss", "L"),
+    ("Trub/Chiller Loss", "trubChillerLoss", "L"),
+    ("Fermenter Loss", "fermenterLoss", "L"),
+    ("Brewhouse Efficiency", "efficiency", "%"),
+    ("Efficiency Type", "efficiencyType", ""),
+    ("Mash Efficiency", "mashEfficiency", "%"),
+    ("Water/Grain Ratio", "waterGrainRatio", "L/kg"),
+    ("Grain Absorption", "grainAbsorptionRate", "L/kg"),
+    ("Mash Water Max", "mashWaterMax", "L"),
+    ("Hopstand Temperature", "hopstandTemperature", "°C"),
+]
+
+
+def _time_note(key: str, value: int | float) -> str:
+    if key.endswith("Date") and abs(value) > 1e11:
+        return f" ({format_day_or_time(value)})"
+    if key in TIME_FIELDS and abs(value) > 1e11:
+        return f" ({format_time(value)})"
+    if key == "_seconds" and abs(value) > 1e9:
+        return f" ({format_time(value)})"
+    return ""
+
+
+def _scalar(key: str, value: object) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        plain = value and value == value.strip() and "\n" not in value
+        return value if plain else json.dumps(value, ensure_ascii=False)
+    if isinstance(value, (int, float)):
+        return f"{value}{_time_note(key, value)}"
+    return json.dumps(value, ensure_ascii=False)  # empty containers, lists of plain values
+
+
+def _render(key: str, value: object, indent: int, lines: list[str]) -> None:
+    pad = " " * indent
+    if isinstance(value, dict) and value:
+        lines.append(f"{pad}{key}:")
+        for child_key, child in value.items():
+            _render(child_key, child, indent + 2, lines)
+    elif isinstance(value, list) and any(isinstance(x, (dict, list)) for x in value):
+        lines.append(f"{pad}{key}:")
+        for i, child in enumerate(value):
+            _render(f"[{i}]", child, indent + 2, lines)
+    else:
+        lines.append(f"{pad}{key}: {_scalar(key, value)}")
+
+
+def format_api_data(data: dict, title: str = "ALL API FIELDS") -> str:
+    """Every field of an API response, as indented `key: value` lines.
+
+    Nothing is left out. List items show as [index], like the field paths in errors.
+    Times keep the API value and add the local time in brackets.
+    """
+    lines = [title, "-" * len(title)]
+    for key, value in data.items():
+        _render(key, value, 0, lines)
+    return "\n".join(lines) + "\n"
+
+
+def _format_equipment(equipment: EquipmentProfile | None) -> str:
+    if equipment is None:
+        return "Name: N/A\n"
+    values = equipment.model_dump(by_alias=True)
+    text = f"Name: {equipment.name or 'N/A'}\n"
+    for label, key, unit in EQUIPMENT_LINES:
+        value = values.get(key)
+        if value is None:
+            continue
+        if isinstance(value, float):
+            value = int(value) if value.is_integer() else round(value, 2)
+        text += f"{label}: {value}{' ' + unit if unit and unit != '%' else unit}\n"
+    return text
+
+
+def _format_hop(hop) -> str:
+    line = f"{hop.name}: {hop.amount}g ({hop.alpha}% AA) - {hop.use}"
+    if hop.time is not None:
+        unit = "days" if hop.time_unit in ("day", "days") or hop.use == "Dry Hop" else "min"
+        line += f" for {hop.time} {unit}"
+    if hop.day is not None:
+        line += f", added on fermentation day {hop.day}"
+    if hop.temp is not None:
+        line += f" @ {hop.temp}°C"
+    return line + "\n"
 
 def format_recipe_details(recipe: RecipeDetail, section_title: str = "RECIPE DETAILS") -> str:
     """Format recipe details into a comprehensive string representation.
@@ -31,10 +136,10 @@ Tags: {', '.join(recipe.tags) if recipe.tags else 'None'}
 
 Style Information:
 -----------------
-Name: {recipe.style.name if recipe.style else 'N/A'}
-Category: {recipe.style.category if recipe.style and hasattr(recipe.style, 'category') else 'N/A'}
-Type: {recipe.style.type if recipe.style and hasattr(recipe.style, 'type') else 'N/A'}
-Style Guide: {recipe.style.style_guide if recipe.style and hasattr(recipe.style, 'style_guide') else 'N/A'}
+Name: {(recipe.style and recipe.style.name) or 'N/A'}
+Category: {(recipe.style and recipe.style.category) or 'N/A'}
+Type: {(recipe.style and recipe.style.type) or 'N/A'}
+Style Guide: {(recipe.style and recipe.style.style_guide) or 'N/A'}
 Conformity: {'Yes' if recipe.style_conformity else 'No'}
 
 Specifications:
@@ -71,8 +176,7 @@ Total Hops: {recipe.hops_total_amount or 'N/A'}g
 
 Equipment Profile:
 ----------------
-Name: {recipe.equipment.name if recipe.equipment else 'N/A'}
-
+{_format_equipment(recipe.equipment)}
 Fermentables:
 ------------
 """
@@ -81,7 +185,7 @@ Fermentables:
 
     formatted_response += "\nHops Schedule:\n-------------\n"
     for hop in recipe.hops:
-        formatted_response += f"{hop.name}: {hop.amount}g ({hop.alpha}% AA) - {hop.use} for {hop.time or 'N/A'} min @ {hop.temp or 100}°C\n"
+        formatted_response += _format_hop(hop)
 
     formatted_response += "\nYeast:\n------\n"
     for yeast in recipe.yeasts:
