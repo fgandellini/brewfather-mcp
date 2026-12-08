@@ -18,6 +18,8 @@ configure_stdout_logging()
 install_noise_filter()
 
 CREDENTIAL_NAMES = ("BREWFATHER_API_USER_ID", "BREWFATHER_API_KEY")
+# Optional settings, set as Worker variables; the library reads them from os.environ
+SETTING_NAMES = ("BREWFATHER_MCP_TIMEZONE", "BREWFATHER_MCP_DEFAULT_TEMPLATE_RECIPE")
 
 
 class Default(WorkerEntrypoint):
@@ -25,7 +27,7 @@ class Default(WorkerEntrypoint):
         super().__init__(ctx, env)
         # Secrets live on `env`, not in os.environ. The API client reads os.environ on
         # first use, so a missing secret becomes a clear error on the first tool call.
-        for name in CREDENTIAL_NAMES:
+        for name in CREDENTIAL_NAMES + SETTING_NAMES:
             value = getattr(env, name, None)
             if value:
                 os.environ[name] = str(value)

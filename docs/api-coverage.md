@@ -48,9 +48,24 @@ Equipment profiles have no API endpoint. Each recipe (and the recipe in each bat
 | `/recipes` | GET | `list_recipes` | shared list params | `order_by`, `order_by_direction` | none besides the shared exclusions | `order_by_direction` checks |
 | `/recipes` | GET | `find_recipes` | same as above | `name`, `order_by`, `order_by_direction` | none besides the shared exclusions | local case-insensitive name match; truncation note |
 | `/recipes/:id` | GET | `get_recipe_detail` | `include` | `recipe_id` | none | |
-| `/recipes` | POST | `create_recipe` | every field of the Recipe Object except server-managed and calculated ones | `name`, `fields` (allowlist `RECIPE_FIELDS`) | none | allowlist rejects unknown and calculated fields (`og`, `ibu`, `data`, ...); `name` required; `type`, `ibuFormula` enums; ranges for `batchSize`, `efficiency`, `mashEfficiency`, `carbonation`; ingredient values (name, amount > 0, enums, hop alpha 0-100, time ≥ 0); every ingredient must be an inventory item of the same kind, by `_id`, with the inventory name |
+| `/recipes` | GET | `list_recipe_templates` | shared list params | none (`include=searchTags`) | none | only recipes tagged `template` (case-insensitive); marks the default template |
+| `/recipes` | POST | `create_recipe` | every field of the Recipe Object except server-managed and calculated ones | `name`, `fields` (allowlist `RECIPE_FIELDS`), `template` | none | copies a template recipe first (see "Recipe templates"); allowlist rejects unknown and calculated fields (`og`, `ibu`, `data`, ...); `name` required; `type`, `ibuFormula` enums; ranges for `batchSize`, `efficiency`, `mashEfficiency`, `carbonation`; ingredient values (name, amount > 0, enums, hop alpha 0-100, time ≥ 0); every ingredient must be an inventory item of the same kind, by `_id`, with the inventory name |
 | `/recipes/:id` | PATCH | `update_recipe` | same fields; shallow merge; `null` or `""` clears an optional field | `recipe_id`, `fields` | none | as create (only for the ingredient lists that are sent), plus: empty or `null` ingredient lists refused (they erase all ingredients); `null` only for `author`, `style`, `styleConformity` (the API allows `null` on more fields; `""` still clears text) |
 | `/recipes/:id` | DELETE | none | | | **intentionally excluded**: project rule | |
+
+### Recipe templates
+
+The API has no copy endpoint (checked 2026-12-08: only `POST /recipes`). `create_recipe` copies a template itself (`templates.py`):
+
+1. Find the template: a recipe tagged `template` in the app, by exact name (case-insensitive). One list call with `include=searchTags`. No match gives `NOT_FOUND` with the template names; two matches give `CONFLICT`.
+2. Read it raw (`get_recipe_data`), and leave out the fields that Brewfather sets: every `_` field, `name`, `createdAt`, `updatedAt`, `public`, `nutrition` and the calculated fields (`CALCULATED_RECIPE_FIELDS`). Remove the `template` tag, so a copy is not a template.
+3. Put the caller's validated fields on top (shallow: a list or object replaces the template's), check every ingredient against the inventory (also the template's), and create.
+
+A live copy of the template (2026-12-08) kept equipment, water, mash, fermentation and every other setting. Brewfather filled empty defaults, added its own fields (`_uid`, `createdAt`, ...) and dropped the calculated ones. Templates' own settings (`fgFormula`, `defaults`, `folderRefs`, ...) are copied even if they are not in `RECIPE_FIELDS`, because they come from Brewfather. The caller can only send allowlisted fields.
+
+`template` is `"default"` when the caller leaves it out (setting `BREWFATHER_MCP_DEFAULT_TEMPLATE_RECIPE`, `Beer Template` if unset), a template name, or `null` for no template.
+
+The app's recipe tags are `searchTags`. The Recipe Object field `tags` is not shown in the app.
 
 ## Inventory
 

@@ -453,6 +453,10 @@ class BrewfatherClient:
     async def update_recipe(self, id: str, data: dict) -> None:
         await self._make_patch_request(self._build_url("recipes", id=id), data)
 
+    async def get_recipe_data(self, id: str) -> dict:
+        """The recipe exactly as the API sends it, with no model in between."""
+        return json.loads(await self._make_request(self._build_url("recipes", id=id)))
+
     async def get_recipe_detail(self, id: str) -> RecipeDetail:
         url = self._build_url("recipes", id=id)
         json_response = await self._make_request(url)

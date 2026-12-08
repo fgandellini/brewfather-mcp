@@ -1066,3 +1066,10 @@ def test_equipment_and_style_without_a_name():
     })
     assert recipe.equipment.name is None and recipe.equipment.boil_time == 60
     assert recipe.style.name is None
+
+
+@pytest.mark.asyncio
+async def test_recipe_data_is_the_raw_response(client: BrewfatherClient, respx_mock: MockRouter):
+    body = {"_id": "r1", "name": "T", "water": {"source": {"name": "Partial"}}}
+    respx_mock.get(f"{BASE_URL}/recipes/r1").mock(return_value=httpx.Response(200, json=body))
+    assert await client.get_recipe_data("r1") == body

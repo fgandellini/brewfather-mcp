@@ -133,7 +133,7 @@ You may also need to provide the full path to the uv command.
 For other MCP clients that support stdio transport, use:
 - **Command**: `uv run --with mcp[cli] mcp run src/main.py`
 - **Working Directory**: Path to this repository
-- **Environment Variables**: `BREWFATHER_API_USER_ID` and `BREWFATHER_API_KEY`
+- **Environment Variables**: `BREWFATHER_API_USER_ID` and `BREWFATHER_API_KEY`. Optional: `BREWFATHER_MCP_TIMEZONE` (default `Europe/Rome`) and `BREWFATHER_MCP_DEFAULT_TEMPLATE_RECIPE` (default `Beer Template`)
 
 ### For Local Development & Testing
 
@@ -165,7 +165,8 @@ The server provides the following MCP tools:
 - `list_recipes(order_by?, order_by_direction?)` - List all recipes
 - `find_recipes(name?, order_by?, order_by_direction?)` - Search recipes by name
 - `get_recipe_detail(recipe_id)` - Get detailed recipe information
-- `create_recipe(name, fields?)` - Create a recipe (metric units). Every ingredient must be an inventory item of the same kind (its `_id` and inventory name). Calculated values such as OG, IBU and color are not stored by the API: Brewfather computes them (and adds the default equipment and style) the first time the recipe is opened in the app
+- `list_recipe_templates()` - List the template recipes (recipes tagged `template` in the app) and the default one
+- `create_recipe(name, fields?, template?)` - Create a recipe from a template (metric units): the template's equipment, water, mash, fermentation and other settings are copied, then `fields` replace template values. `template` is the default template when left out (`BREWFATHER_MCP_DEFAULT_TEMPLATE_RECIPE`, `Beer Template` if unset), a template name, or `null` for none. Every ingredient must be an inventory item of the same kind (its `_id` and inventory name). Calculated values such as OG, IBU and color are not stored by the API: Brewfather computes them the first time the recipe is opened in the app
 - `update_recipe(recipe_id, fields)` - Update top-level recipe fields. An ingredient list replaces the whole list, and empty lists are refused. Ingredients are checked against the inventory as in `create_recipe`
 
 ### Batch Management

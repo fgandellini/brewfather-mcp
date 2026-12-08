@@ -32,6 +32,7 @@ from brewfather_mcp.types.fermentable import FermentableType, FermentableGrainGr
 from brewfather_mcp.types.base import MashStepType, FermentationStepType
 from brewfather_mcp.formatter import format_api_data, format_recipe_details
 from brewfather_mcp.readings import downsample_readings, parse_day
+from brewfather_mcp import templates
 from brewfather_mcp.utils import format_day, format_day_or_time, format_time
 from brewfather_mcp.consistency import (
     duplicate_name_problem,
@@ -712,23 +713,59 @@ async def _check_recipe(fields: dict[str, object], *, creating: bool) -> dict[st
     return body
 
 
+TEMPLATE_RULES = (
+    "New recipes start from a template recipe (a recipe tagged 'template' in the app): "
+    "the server copies its equipment, water, mash, fermentation, formulas, unit defaults "
+    "and folder, then applies fields on top. A field in fields replaces the template "
+    "value (lists and objects as a whole). template: leave it out for the default "
+    f"template (setting {templates.DEFAULT_TEMPLATE_SETTING}, '{templates.DEFAULT_TEMPLATE_NAME}' "
+    "if unset); give a template name from list_recipe_templates when the request fits "
+    "another one (for example a hop water template for hop water); null only when the "
+    "user asks for a recipe without a template. The result says what came from the "
+    "template."
+)
+
+
+@brewfather_tool(
+    name="list_recipe_templates",
+    description="Lists the template recipes that create_recipe can start from (recipes "
+    "tagged 'template' in the Brewfather app), with their equipment, and marks the default.",
+)
+async def list_recipe_templates() -> str:
+    found = await templates.list_templates(brewfather_client)
+    if not found:
+        return (
+            f"No recipe has the tag '{templates.TEMPLATE_TAG}'. Tag a recipe in the Brewfather "
+            "app to use it as a template."
+        )
+    default = templates.default_template_name().strip().lower()
+    lines = ["Name | ID | equipment | default"]
+    for template in found:
+        is_default = "yes" if template.name.strip().lower() == default else ""
+        lines.append(f"{template.name} | {template.id} | {template.equipment or 'N/A'} | {is_default}")
+    return "\n".join(lines)
+
+
 @brewfather_tool(
     name="create_recipe",
     description=(
-        "Creates a new recipe. fields holds optional recipe properties in metric units "
-        "(liters, kg, grams, Celsius, SG): type (Extract, Partial Mash, All Grain), batchSize, "
-        "boilSize, boilTime, efficiency, notes, fermentables, hops, miscs, yeasts, mash, "
-        "fermentation, ... Send each ingredient list complete: a later update_recipe "
-        "replaces the whole list. " + INGREDIENT_RULES + " Calculated values (OG, IBU, "
-        "color) are not accepted: Brewfather computes them, and adds default equipment and "
-        "style, when the recipe is first opened in the Brewfather app (verified live)."
+        "Creates a new recipe. " + TEMPLATE_RULES + " fields holds recipe properties in "
+        "metric units (liters, kg, grams, Celsius, SG): type (Extract, Partial Mash, All "
+        "Grain), batchSize, boilSize, boilTime, efficiency, notes, searchTags (the tags the "
+        "app shows), fermentables, hops, miscs, yeasts, mash, fermentation, ... Send each "
+        "ingredient list complete: a later update_recipe replaces the whole list. "
+        + INGREDIENT_RULES + " Calculated values (OG, IBU, color) are not accepted: "
+        "Brewfather computes them when the recipe is first opened in the Brewfather app (verified live)."
     ),
 )
-async def create_recipe(name: str, fields: Optional[dict] = None) -> str:
-    logger.info(f"Tool: create_recipe called for {name!r}")
+async def create_recipe(
+    name: str, fields: Optional[dict] = None, template: Optional[str] = templates.USE_DEFAULT
+) -> str:
+    logger.info(f"Tool: create_recipe called for {name!r} with template {template!r}")
     fields = dict(fields or {})
+    problems: list[Problem] = []
     if "name" in fields:
-        raise BrewfatherError(
+        problems.append(
             Problem(
                 ErrorCode.CONFLICT,
                 field="fields.name",
@@ -737,12 +774,38 @@ async def create_recipe(name: str, fields: Optional[dict] = None) -> str:
                 fix="remove 'name' from fields",
             )
         )
-    body = await _check_recipe({"name": name, **fields}, creating=True)
+        fields.pop("name")
+    try:
+        caller = validate_recipe_payload({"name": name, **fields}, creating=True)
+    except BrewfatherError as error:
+        problems.extend(error.problems)
+        caller = {"name": name, **fields}
+
+    chosen = copied = None
+    if template is not None:
+        template_name = (
+            templates.default_template_name() if template == templates.USE_DEFAULT else template
+        )
+        try:
+            chosen = await templates.find_template(brewfather_client, template_name)
+            copied = await templates.template_fields(brewfather_client, chosen)
+        except BrewfatherError as error:
+            problems.extend(error.problems)
+
+    body = {**(copied or {}), **caller}
+    problems.extend(await recipe_ingredient_problems(brewfather_client, body))
+    if problems:
+        raise BrewfatherError(problems)
+
     response = await brewfather_client.create_recipe(body)
     new_id = created_id(response)
-    return f"Created recipe {name!r}" + (
-        f" with ID {new_id}." if new_id else f". Response: {response}"
-    )
+    lines = [f"Created recipe {name!r}" + (f" with ID {new_id}." if new_id else f". Response: {response}")]
+    if chosen is not None:
+        lines.append(templates.describe_copy(chosen, copied or {}, fields))
+        lines.extend(templates.equipment_notes(body))
+    else:
+        lines.append("No template: the recipe has only the fields that you sent.")
+    return "\n".join(lines)
 
 
 @brewfather_tool(

@@ -125,6 +125,9 @@ Required environment variables:
 
 Optional:
 - `BREWFATHER_MCP_TIMEZONE` - IANA zone for the times that tools show and the days that they read (default `Europe/Rome`). The server cannot know the zone of the caller
+- `BREWFATHER_MCP_DEFAULT_TEMPLATE_RECIPE` - name of the template recipe that `create_recipe` copies when the caller gives no `template` (default `Beer Template`)
+
+On the Worker, optional settings are plain variables (`vars` in `wrangler.jsonc`, or the dashboard); `src/worker.py` copies them to `os.environ`.
 
 For testing, use `.test.env` file (automatically loaded by pytest).
 When developing, use `.env` file
@@ -141,7 +144,7 @@ When developing, use `.env` file
 
 The server exposes these main tool categories:
 - **Inventory**: `list_inventory` is the one list tool for all four kinds (in stock by default, `in_stock_only=false`, `negative_only`, name filter, ordering); one detail tool per kind; `set_inventory` (absolute or relative stock), `create_inventory_item`, `update_inventory_item`
-- **Recipes**: List (with `order_by`/`order_by_direction`), search, detail, `create_recipe`, `update_recipe` (shallow merge: ingredient lists replace the whole list)
+- **Recipes**: List (with `order_by`/`order_by_direction`), search, detail, `create_recipe`, `update_recipe` (shallow merge: ingredient lists replace the whole list). `create_recipe` copies a template recipe (tagged `template` in the app) and applies the caller's fields on top; `list_recipe_templates` lists them. Logic in `templates.py`, details in `docs/api-coverage.md` ("Recipe templates")
 - **Batches**: List (with `status`, `order_by`, `order_by_direction`), search, detail, and update brewing batches with measured values. Batches cannot be created through the API: checked 2026-12-07 in the docs, the changelog and community clients, and `POST /v2/batches` returned `404 Cannot POST /v2/batches` (evidence in `docs/api-coverage.md`, "Batch creation"). Do not check again unless Brewfather announces it
 - **Readings**: `get_batch_readings_summary` (newest raw readings), `get_batch_readings_curve` (whole batch or a date range averaged into N time buckets, logic in `readings.py`), `get_batch_last_reading`, `get_batch_brewtracker`
 - **Summaries**: Combined inventory overviews and brewing style suggestions
