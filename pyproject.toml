@@ -5,7 +5,8 @@ description = "Experimental MCP server that connections to Brewfather API"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
-    "httpx>=0.28.1",
+    # <0.29: on the Worker only the Pyodide build of 0.28.1 sends requests with fetch
+    "httpx>=0.28.1,<0.29",
     "mcp>=1.9.0,<2.0.0",
     "pydantic>=2.10.6",
     "python-dotenv>=1.0.1",
