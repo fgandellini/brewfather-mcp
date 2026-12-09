@@ -73,7 +73,7 @@ The four kinds (`fermentables`, `hops`, `miscs`, `yeasts`) have the same endpoin
 
 | Endpoint | Method | MCP tool | Params supported by API | Params exposed by MCP | Gaps | MCP-only checks |
 |---|---|---|---|---|---|---|
-| `/inventory/fermentables` | GET | `list_inventory` | shared list params, `inventory_exists`, `inventory_negative` | `kind`, `name`, `in_stock_only` (= `inventory_exists`, default true), `negative_only` (= `inventory_negative`), `order_by`, `order_by_direction` | none besides the shared exclusions | `kind` checked; local name match; kind-specific columns (type, supplier); truncation note |
+| `/inventory/fermentables` | GET | `list_inventory` | shared list params, `inventory_exists`, `inventory_negative` | `kind`, `name`, `in_stock_only` (= `inventory_exists`, default true), `negative_only` (= `inventory_negative`), `order_by`, `order_by_direction` | none besides the shared exclusions | `kind` checked; local name match; with a stock filter, `order_by` is applied locally (the API then orders only by stock, ascending, and refuses other fields with 400 "Error getting data", checked 2026-12-09); kind-specific columns (type, supplier); truncation note |
 | `/inventory/hops` | GET | `list_inventory` | as fermentables | as fermentables | as fermentables | as fermentables; columns type, alpha, use |
 | `/inventory/miscs` | GET | `list_inventory` | as fermentables | as fermentables | as fermentables | as fermentables; columns type, use |
 | `/inventory/yeasts` | GET | `list_inventory` | as fermentables | as fermentables | as fermentables | as fermentables; columns type, form, attenuation |
@@ -107,6 +107,7 @@ Because the API stores unknown fields permanently, the MCP allowlists are the on
 | `list_inventory_categories` | Static list of the four kinds, with the `kind` value and stock unit | none |
 | `suggest_beer_styles` (prompt) | Prompt that asks for BJCP styles that fit the inventory | none |
 | `find_batches`, `find_recipes`, `list_inventory` name filter | Local case-insensitive substring search (the API has no name filter) | 1 paginated list |
+| `list_inventory` ordering with a stock filter | Local order by the API field name (text ignores case, missing values last); `order_by` is not sent to the API | none (same list call) |
 | `get_batch_readings_curve` | Averages readings into N time buckets, optional day range | 1 |
 | Write validation (`validation.py`) | Allowlists, enums and ranges before every write; every problem of a request is reported at once | none |
 | Cross-consistency checks (`consistency.py`) | Recipe ingredients are inventory items (by `_id`, with the inventory name), no duplicate item names, no negative stock, FG not above OG | at most 1 list per inventory kind, or 1 detail read |

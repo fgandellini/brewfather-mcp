@@ -346,6 +346,17 @@ def _name_matches(item, name: Optional[str]) -> bool:
     return not name or name.lower() in (item.name or "").lower()
 
 
+def _ordered(items: list, field: str, descending: bool) -> list:
+    """Items ordered by an API field name; text ignores case, missing values go last."""
+    def value(item):
+        found = item.model_dump(by_alias=True).get(field)
+        return found.casefold() if isinstance(found, str) else found
+
+    present = [i for i in items if value(i) is not None]
+    missing = [i for i in items if value(i) is None]
+    return sorted(present, key=value, reverse=descending) + missing
+
+
 # Batch Endpoints
 @brewfather_tool(
     name="list_batches",
@@ -975,9 +986,21 @@ async def list_inventory(
     elif in_stock_only:
         params.inventory_exists = True
     _apply_ordering(params, order_by, order_by_direction)
+    # With a stock filter the API returns items by stock, ascending: it ignores
+    # order_by_direction and refuses order_by on other fields with 400 "Error getting
+    # data" (checked 2026-12-09). So the order is made here; the list call reads
+    # every page, so it is the same order.
+    order_locally = bool(
+        params.order_by and (params.inventory_exists or params.inventory_negative)
+    )
+    if order_locally:
+        params.order_by = params.order_by_direction = None
     data = await brewfather_client.get_inventory_list(category, params)
+    items = [i for i in data.root if _name_matches(i, name)]
+    if order_locally:
+        items = _ordered(items, order_by, descending=order_by_direction == "desc")
     header, line = INVENTORY_LINES[category]
-    lines = [line(i) for i in data.root if _name_matches(i, name)]
+    lines = [line(i) for i in items]
     if not lines:
         if negative_only:
             message = f"No {category} found with negative stock."

@@ -694,6 +694,41 @@ class TestBrewfatherMCP:
             )
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("stock", [{}, {"negative_only": True}])
+    async def test_list_inventory_orders_locally_with_a_stock_filter(
+        self, mock_brewfather_client, stock
+    ):
+        # With a stock filter the API orders only by stock, ascending
+        mock_brewfather_client.get_inventory_list.return_value = HopList.model_validate([
+            {"_id": "a", "name": "cascade", "inventory": 5, "alpha": None},
+            {"_id": "b", "name": "Amarillo", "inventory": 9, "alpha": 9.2},
+            {"_id": "c", "name": "Citra", "inventory": 1, "alpha": 12.1},
+        ])
+        with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
+            result = await list_inventory(kind="hops", order_by="name", **stock)
+            params = mock_brewfather_client.get_inventory_list.call_args.args[1]
+            assert params.order_by is None and params.order_by_direction is None
+            assert [line.split(" | ")[1] for line in result.splitlines()[1:]] == [
+                "Amarillo", "cascade", "Citra"
+            ]
+            result = await list_inventory(
+                kind="hops", order_by="alpha", order_by_direction="desc", **stock
+            )
+            assert [line.split(" | ")[0] for line in result.splitlines()[1:]] == ["c", "b", "a"]
+            result = await list_inventory(
+                kind="hops", order_by="inventory", order_by_direction="desc", **stock
+            )
+            assert [line.split(" | ")[0] for line in result.splitlines()[1:]] == ["b", "a", "c"]
+
+    @pytest.mark.asyncio
+    async def test_list_inventory_api_orders_without_a_stock_filter(self, mock_brewfather_client):
+        mock_brewfather_client.get_inventory_list.return_value = HopList.model_validate([])
+        with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
+            await list_inventory(kind="hops", order_by="name", in_stock_only=False)
+            params = mock_brewfather_client.get_inventory_list.call_args.args[1]
+            assert params.order_by == "name"
+
+    @pytest.mark.asyncio
     async def test_list_inventory_unknown_kind(self, mock_brewfather_client):
         with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
             result = await tool_error(list_inventory(kind="grains"))
@@ -992,3 +1027,4 @@ async def test_recipe_and_batch_detail_end_with_every_api_field(mock_brewfather_
     with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
         assert "ALL API FIELDS\n--------------\nzzRecipeOnly: 1\n" in await read_recipe_detail("r")
         assert "ALL API FIELDS\n--------------\nzzBatchOnly: 2\n" in await read_batch_detail("b")
+
