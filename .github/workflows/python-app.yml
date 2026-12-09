@@ -32,7 +32,15 @@ jobs:
     - name: Run tests
       run: uv run pytest
     - name: Check the Worker bundle
-      run: uv run pywrangler deploy --dry-run
+      run: |
+        uv run pywrangler deploy --dry-run
+        # Without the Pyodide build of httpx, every API call fails on the Worker
+        # with NotImplementedError (httpx opens a socket instead of using fetch)
+        test -f python_modules/httpx/_transports/jsfetch.py || {
+          echo "The bundle has an httpx without the fetch transport:"
+          ls -d python_modules/httpx-*.dist-info
+          exit 1
+        }
 
   deploy:
     needs: build

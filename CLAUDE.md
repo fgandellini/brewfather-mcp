@@ -66,6 +66,7 @@ The server also runs as a Cloudflare Python Worker named `brewfather-mcp`, MCP e
   - Library code must not configure logging or write files. Entry points do that (`logconfig.py`).
   - The Worker logs to stdout (`configure_stdout_logging`). Cloudflare labels anything written to stderr as an error, so stderr would show every INFO line as one.
   - The runtime dependency is `mcp` without the `[cli]` extra. `typer` pulls in `rich`, and `rich` calls `random.getrandbits()` at import, which Workers forbid while starting.
+  - `httpx` stays below 0.29. Only the Pyodide build of `httpx` 0.28.1 sends requests with `fetch`. `pywrangler` takes a newer `httpx` from PyPI when the range allows it, and that one opens sockets, so every API call fails with `NotImplementedError` (seen 2026-12-09). The CI bundle check fails when `python_modules/httpx/_transports/jsfetch.py` is missing.
   - `tzdata` is a runtime dependency. Pyodide has no zone database, so without it every tool that shows a time fails with `No time zone found with key Europe/Rome`.
   - `pywrangler` bundles from `[project].dependencies` and resolves its own `mcp` version (1.12.4 when this was written), not the one in `uv.lock`. Check both when changing SDK code.
 - **Free plan risk**: Cloudflare documents a 10 ms CPU limit per request on the free plan. Measured CPU was 44-59 ms median and nothing was blocked, but it is undocumented behavior. If requests start failing with error `1102`, the options are the Workers Paid plan or a Cloudflare Container.
