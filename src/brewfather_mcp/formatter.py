@@ -195,7 +195,9 @@ Fermentables:
     if recipe.miscs:
         formatted_response += "\nMiscellaneous:\n-------------\n"
         for misc in recipe.miscs:
-            formatted_response += f"{misc.name}: {misc.amount} {misc.unit or 'g'} - {misc.use}"
+            formatted_response += f"{misc.name}: {misc.amount} {misc.unit or 'g'}"
+            if misc.use:
+                formatted_response += f" - {misc.use}"
             if misc.time is not None:
                 formatted_response += f" @ {misc.time} {'days' if misc.time_is_days else 'min'}"
             formatted_response += "\n"

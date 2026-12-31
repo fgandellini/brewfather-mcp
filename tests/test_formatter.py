@@ -2,8 +2,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from brewfather_mcp.formatter import _format_equipment, _format_hop, format_api_data
+from brewfather_mcp.formatter import (
+    _format_equipment,
+    _format_hop,
+    format_api_data,
+    format_recipe_details,
+)
 from brewfather_mcp.types.base import EquipmentProfile
+from brewfather_mcp.types.batch import BatchMisc
+from brewfather_mcp.types.recipe import RecipeDetail
 
 ROME_DAY_MS = 1792792800000  # 2026-10-24 00:00 Rome
 STATUS_CHANGE_MS = 1784488729153  # 2026-07-19 21:18:49 Rome
@@ -103,3 +110,24 @@ def hop(**fields):
 ])
 def test_hop_line(fields, expected):
     assert _format_hop(hop(**fields)) == expected
+
+
+def test_batch_misc_without_use():
+    # Brewfather copies a batch misc from its inventory item, which may have no use
+    misc = BatchMisc.model_validate({"_id": "m1", "name": "Gelatin", "type": "Fining", "amount": 12})
+    assert misc.use is None
+
+
+@pytest.mark.parametrize(
+    "fields, line",
+    [
+        ({"use": "Primary"}, "Gelatin: 12.0 g - Primary\n"),
+        ({}, "Gelatin: 12.0 g\n"),
+    ],
+)
+def test_recipe_misc_line(fields, line):
+    recipe = RecipeDetail.model_validate({
+        "_id": "r1", "name": "Canary",
+        "miscs": [{"name": "Gelatin", "amount": 12, "unit": "g", **fields}],
+    })
+    assert line in format_recipe_details(recipe)

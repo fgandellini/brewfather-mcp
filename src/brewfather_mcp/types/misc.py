@@ -93,7 +93,8 @@ class RecipeMisc(MiscBase):
     """Miscellaneous ingredient in a recipe context"""
     # Recipe-specific required fields
     amount: float
-    use: MiscUse
+    # Batch miscs copy the inventory item, which may have no use
+    use: MiscUse | None = None
     unit: str | None = None
     
     # Timing

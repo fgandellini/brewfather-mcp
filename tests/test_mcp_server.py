@@ -523,6 +523,15 @@ class TestBrewfatherMCP:
             assert "with ID new1" in result
 
     @pytest.mark.asyncio
+    async def test_create_misc_with_use(self, mock_brewfather_client):
+        mock_brewfather_client.create_inventory_item.return_value = '{"id": "new1"}'
+        with patch("brewfather_mcp.server.brewfather_client", mock_brewfather_client):
+            await create_inventory_item(kind="miscs", name="Gelatin", fields={"use": "Primary"})
+            mock_brewfather_client.create_inventory_item.assert_called_once_with(
+                InventoryCategory.MISCS, {"name": "Gelatin", "use": "Primary"}
+            )
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "kwargs, codes",
         [
@@ -533,6 +542,10 @@ class TestBrewfatherMCP:
             ({"kind": "hops", "name": "Citra", "fields": {"name": "Other"}}, ["CONFLICT"]),
             ({"kind": "hops", "name": "Citra", "amount": float("nan")}, ["INVALID_FIELD"]),
             ({"kind": "hops", "name": "Citra", "amount": -1.0}, ["OUT_OF_RANGE"]),
+            ({"kind": "miscs", "name": "Gelatin", "fields": {"type": "Fining"}}, ["MISSING_FIELD"]),
+            ({"kind": "miscs", "name": "Gelatin"}, ["MISSING_FIELD"]),
+            ({"kind": "miscs", "name": "Gelatin", "fields": {"use": "Primry"}}, ["INVALID_FIELD"]),
+            ({"kind": "miscs", "name": "Gelatin", "fields": {"usee": "Boil"}}, ["UNKNOWN_FIELD", "MISSING_FIELD"]),
             (
                 {"kind": "hops", "name": "Citra", "fields": {"name": "X", "type": "Powder"}, "amount": -1.0},
                 ["CONFLICT", "INVALID_FIELD", "OUT_OF_RANGE"],

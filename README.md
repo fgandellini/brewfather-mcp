@@ -158,7 +158,7 @@ The server provides the following MCP tools:
 
 ### Inventory Updates
 - `set_inventory(kind, item_id, amount? | adjust?, allow_negative?)` - Set the stock to a new total (`amount`) or add/subtract a quantity (`adjust`). Stock below zero is refused unless `allow_negative=true`
-- `create_inventory_item(kind, name, fields?, amount?)` - Create an inventory item, optionally with starting stock. A name that another item of the same kind has is refused
+- `create_inventory_item(kind, name, fields?, amount?)` - Create an inventory item, optionally with starting stock. Miscs need `use` in `fields`. A name that another item of the same kind has is refused
 - `update_inventory_item(kind, item_id, fields)` - Edit item properties (not stock). Unknown fields and invalid values are rejected before anything is sent. Days (`bestBeforeDate`, `manufacturingDate`) are `YYYY-MM-DD`
 
 ### Recipe Management

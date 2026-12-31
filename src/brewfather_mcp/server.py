@@ -50,6 +50,7 @@ from brewfather_mcp.errors import (
 )
 from brewfather_mcp.types import InventoryCategory
 from brewfather_mcp.validation import (
+    INVENTORY_FIELDS,
     number_problem,
     parse_inventory_kind,
     raise_if_any,
@@ -1026,7 +1027,8 @@ INVENTORY_FIELD_NOTE = (
     description=(
         "Creates a new inventory item. kind is one of fermentables, hops, miscs, yeasts. "
         "fields holds optional item properties (metric units, for example alpha for hops, "
-        "attenuation for yeasts); amount is the starting stock. " + INVENTORY_FIELD_NOTE +
+        "attenuation for yeasts); miscs need use (for example Boil or Primary). amount is the "
+        "starting stock. " + INVENTORY_FIELD_NOTE +
         " A name that another item of the same kind already has is refused. Use "
         "set_inventory later to change stock."
     ),
@@ -1056,6 +1058,17 @@ async def create_inventory_item(
     except BrewfatherError as error:
         problems.extend(error.problems)
         body = {}
+    # Batches copy use from the inventory item, not from the recipe
+    if category == InventoryCategory.MISCS and "use" not in fields:
+        uses = sorted(INVENTORY_FIELDS[category]["use"])
+        problems.append(
+            Problem(
+                ErrorCode.MISSING_FIELD,
+                field="fields.use",
+                expected=f"one of {', '.join(uses)}",
+                fix="add use to fields: when the item is added to the beer",
+            )
+        )
     if amount is not None:
         if problem := number_problem("amount", amount, 0.0):
             problems.append(problem)
