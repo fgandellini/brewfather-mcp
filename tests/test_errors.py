@@ -3,15 +3,17 @@ import logging
 import httpx
 import pytest
 from mcp.server.fastmcp.exceptions import ToolError
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from brewfather_mcp.errors import (
     BrewfatherError,
     ErrorCode,
     Problem,
+    UnreadableResponse,
     format_error,
     is_wrapped,
     tool_errors,
+    unexpected_error,
 )
 
 
@@ -148,3 +150,31 @@ def test_unwrapped_function_is_detected():
         return ""
 
     assert not is_wrapped(tool)
+
+
+def _unreadable(miscs: list) -> str:
+    class Misc(BaseModel):
+        amount: float
+
+    class Batch(BaseModel):
+        batchMiscs: list[Misc]
+
+    data = {"batchMiscs": miscs}
+    with pytest.raises(ValidationError) as caught:
+        Batch.model_validate(data)
+    return format_error(unexpected_error(UnreadableResponse(caught.value, data)))
+
+
+@pytest.mark.parametrize(
+    "miscs, field",
+    [
+        ([{"name": "Gelatin"}], "batchMiscs[Gelatin].amount (missing)"),
+        ([{"name": "Gelatin", "amount": "x"}], "batchMiscs[Gelatin].amount (float_parsing)"),
+        ([{"name": "Salt", "amount": 1}, {}], "batchMiscs[1].amount (missing)"),
+        ([{"name": "Salt", "amount": 1}, {"name": ""}], "batchMiscs[1].amount (missing)"),
+        ([{"name": "Salt", "amount": 1}, {"name": "Salt"}], "batchMiscs[Salt, index 1].amount (missing)"),
+        ([{"name": "Salt", "amount": 1}, "text"], "batchMiscs[1] (model_type)"),
+    ],
+)
+def test_unreadable_response_names_the_item(miscs, field):
+    assert f"unexpected format: {field}" in _unreadable(miscs)

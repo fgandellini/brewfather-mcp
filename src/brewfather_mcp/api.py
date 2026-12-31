@@ -6,7 +6,9 @@ import os
 import httpx
 import urllib.parse
 
-from .errors import BrewfatherError, ErrorCode, Problem, show_value
+from pydantic import BaseModel, ValidationError
+
+from .errors import BrewfatherError, ErrorCode, Problem, UnreadableResponse, show_value
 
 logger = logging.getLogger(__name__)
 from .types import (
@@ -235,6 +237,18 @@ class ListQueryParams:
         else:
             return None
 
+def _parse[T: BaseModel](model_class: type[T], json_response: str) -> T:
+    """Validate a response; a failure keeps the raw data, so the error can name the item."""
+    try:
+        return model_class.model_validate_json(json_response)
+    except ValidationError as error:
+        try:
+            data = json.loads(json_response)
+        except ValueError:
+            data = None
+        raise UnreadableResponse(error, data) from error
+
+
 class BrewfatherClient:
     """Client for interacting with the Brewfather API."""
 
@@ -280,7 +294,7 @@ class BrewfatherClient:
     @staticmethod
     def _detail[T: ApiData](model_class: type[T], json_response: str) -> T:
         """Parse a detail response and keep the whole response on the model."""
-        item = model_class.model_validate_json(json_response)
+        item = _parse(model_class, json_response)
         item._api_data = json.loads(json_response)
         return item
 
@@ -342,7 +356,7 @@ class BrewfatherClient:
         while page_count < self.max_pages:
             url = self._build_url(endpoint, query_params=current_params)
             json_response = await self._make_request(url)
-            page_result = model_class.model_validate_json(json_response)
+            page_result = _parse(model_class, json_response)
 
             # Add items from this page
             all_items.extend(page_result.root)
@@ -522,7 +536,7 @@ class BrewfatherClient:
         """Get all readings for a batch"""
         url = self._build_url("batches", id=f"{batch_id}/readings")
         json_response = await self._make_request(url)
-        return BatchReadingsList.model_validate_json(json_response)
+        return _parse(BatchReadingsList, json_response)
     
     async def get_batch_last_reading(self, batch_id: str) -> LastReading:
         """Get last reading for a batch"""

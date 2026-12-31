@@ -109,6 +109,38 @@ def format_error(error: BrewfatherError) -> str:
     return "\n\n".join([header, *blocks])
 
 
+class UnreadableResponse(Exception):
+    """A response that failed validation, with its raw data to name the bad items."""
+
+    def __init__(self, error: ValidationError, data: Any):
+        self.error = error
+        self.data = data
+        super().__init__(str(error))
+
+
+def _item_label(items: list, index: int) -> str:
+    """Name a list item; keep the index when the name is missing or not unique."""
+    names = [i.get("name") if isinstance(i, dict) else None for i in items]
+    name = names[index]
+    if not isinstance(name, str) or not name.strip():
+        return str(index)
+    return f"{name}, index {index}" if names.count(name) > 1 else name
+
+
+def _field_path(loc: tuple[int | str, ...], data: Any) -> str:
+    """Show a pydantic location as a path, with item names from the raw data."""
+    path = ""
+    for part in loc:
+        if isinstance(part, int):
+            known = isinstance(data, list) and part < len(data)
+            path += f"[{_item_label(data, part) if known else part}]"
+            data = data[part] if known else None
+        else:
+            path += f".{part}"
+            data = data.get(part) if isinstance(data, dict) else None
+    return path.lstrip(".")
+
+
 def unexpected_error(error: Exception) -> BrewfatherError:
     """Describe an exception that no tool expected, as API_ERROR."""
     if isinstance(error, httpx.TransportError):
@@ -120,12 +152,11 @@ def unexpected_error(error: Exception) -> BrewfatherError:
                 fix="the server could not reach the Brewfather API; retry in a minute",
             )
         )
+    data = None
+    if isinstance(error, UnreadableResponse):
+        error, data = error.error, error.data
     if isinstance(error, ValidationError):
-        fields = [
-            "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in e["loc"]).lstrip(".")
-            + f" ({e['type']})"
-            for e in error.errors()[:3]
-        ]
+        fields = [f"{_field_path(e['loc'], data)} ({e['type']})" for e in error.errors()[:3]]
         return BrewfatherError(
             Problem(
                 ErrorCode.API_ERROR,

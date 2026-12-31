@@ -8,7 +8,7 @@ from pathlib import Path
 from respx import MockRouter
 from typing import List, Tuple
 
-from brewfather_mcp.errors import BrewfatherError, ErrorCode
+from brewfather_mcp.errors import BrewfatherError, ErrorCode, UnreadableResponse, unexpected_error
 from brewfather_mcp.api import (
     BrewfatherClient,
     BASE_URL,
@@ -1073,3 +1073,46 @@ async def test_recipe_data_is_the_raw_response(client: BrewfatherClient, respx_m
     body = {"_id": "r1", "name": "T", "water": {"source": {"name": "Partial"}}}
     respx_mock.get(f"{BASE_URL}/recipes/r1").mock(return_value=httpx.Response(200, json=body))
     assert await client.get_recipe_data("r1") == body
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path, body, call, field",
+    [
+        (
+            "recipes/r1",
+            {"_id": "r1", "name": "Canary", "miscs": [{"name": "Gelatin", "amount": "x"}]},
+            lambda client: client.get_recipe_detail("r1"),
+            "miscs[Gelatin].amount",
+        ),
+        (
+            "inventory/miscs",
+            [{"_id": "m1", "name": "Gelatin", "use": "Nowhere"}],
+            lambda client: client.get_miscs_list(),
+            "[Gelatin].use",
+        ),
+        (
+            "batches/b1/readings",
+            [{"name": "iSpindel", "time": "never"}],
+            lambda client: client.get_batch_readings("b1"),
+            "[iSpindel].",
+        ),
+    ],
+)
+async def test_unreadable_response_names_the_item(
+    client: BrewfatherClient, respx_mock: MockRouter, path, body, call, field
+):
+    respx_mock.get(url__startswith=f"{BASE_URL}/{path}").mock(
+        return_value=httpx.Response(200, json=body)
+    )
+    with pytest.raises(UnreadableResponse) as caught:
+        await call(client)
+    assert field in unexpected_error(caught.value).problems[0].got
+
+
+@pytest.mark.asyncio
+async def test_response_that_is_not_json(client: BrewfatherClient, respx_mock: MockRouter):
+    respx_mock.get(f"{BASE_URL}/recipes/r1").mock(return_value=httpx.Response(200, text="<html>"))
+    with pytest.raises(UnreadableResponse) as caught:
+        await client.get_recipe_detail("r1")
+    assert "json_invalid" in unexpected_error(caught.value).problems[0].got
